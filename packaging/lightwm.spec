@@ -14,6 +14,8 @@ BuildRequires:  layer-shell-qt-devel
 BuildRequires:  libinput-devel
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  pam-devel
+BuildRequires:  pkgconfig(pixman-1)
+BuildRequires:  pkgconfig(wlroots-0.20)
 BuildRequires:  pulseaudio-libs-devel
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtbase-private-devel
@@ -54,6 +56,7 @@ fractional scaling via wlr-output-management, and a Qt Quick settings app.
 %license LICENSE
 %doc README.md
 %{_bindir}/lightwm-wm
+%{_bindir}/lightwm-compositor
 %{_bindir}/lightwm-shell
 %{_bindir}/lightwm-settings
 %{_bindir}/lightwm-session

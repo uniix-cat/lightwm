@@ -77,13 +77,14 @@
 - Навигация стрелками (`↑`/`↓` + `Enter`) и фильтрация в `LauncherOverlay.qml`.
 - Панель задач, воркспейсы, SNI-трей, Wi-Fi/BT/звук/яркость/батарея, уведомления, OSD, скриншоты области/экрана, нативный `ext-session-lock-v1` lockscreen.
 - Сборка под Fedora COPR (`packaging/lightwm.spec` + `.copr/Makefile`).
+- **Этап 1 `lightwm-compositor` (`src/compositor/`)**: модульный каркас на `wlroots 0.20` (`WlrCompat.hpp`, `Server`, `OutputPipeline`, `InputController`, `xdg_shell` + `xdg_decoration_v1`), протестирован вложенно (`WLR_BACKENDS=wayland`) с запуском `kitty`, фокусом, XKB-вводом, `Super+LMB/RMB` move/resize и чистым завершением (`exit 0`).
 
 ---
 
 ## 4. План миграции на собственный композитор (`src/compositor/`) и дорожная карта
 
 ### Этапы разработки `lightwm-compositor` (`wlroots 0.20`)
-- **Этап 1 — Минимальный каркас `wlroots 0.20`**: `Server`, базовые `OutputPipeline` и `InputController`, `xdg_shell`, запуск в окне `WLR_BACKENDS=wayland`, фон, открытие `kitty`, фокус/клавиатура/мышь.
+- **Этап 1 — Минимальный каркас `wlroots 0.20` (ГОТОВО)**: `WlrCompat.hpp`, `Server`, базовые `OutputPipeline` и `InputController`, `xdg_shell`, запуск в окне `WLR_BACKENDS=wayland`, фон, открытие `kitty`, фокус/клавиатура/мышь.
 - **Этап 2 — Тайлинг, воркспейсы и `lightwm-shell`**: перенос `LayoutEngine` + `IpcServer`, воркспейсы `1..9`, фокус/floating/move/resize/fullscreen, `wlr-layer-shell-v1`, `wlr-output-manager-v1`, запуск `lightwm-shell` и `lightwm-settings` внутри вложенного композитора.
 - **Этап 3 — Собственный GLES-рендер, скругления и прозрачность**: свой GLES FBO проход вместо штатного `wlr_scene`, SDF-скругления без артефактов, рамки, прозрачность неактивных/всех окон и терминалов.
 - **Этап 4 — Kawase Blur и кастомные `.frag` шейдеры («жидкое стекло»)**: пирамида FBO для blur, загрузка/hot-reload пользовательских `.frag` эффектов (UV-рефракция по SDF-градиенту + блик), настройки в `SettingsWindow.qml`.
@@ -135,7 +136,10 @@
    - `packaging/lightwm.desktop` использует `DesktopNames=lightwm`, а `lightwm-settings.desktop` — `OnlyShowIn=lightwm;`, на что `desktop-file-validate` ругается. Не добавлять `desktop-file-validate` в `%check` `lightwm.spec` без правки самих `.desktop`.
 7. **COPR `make_srpm` chroot**:
    - В минимальном chroot для `make_srpm` **нет `git`**. В `.copr/Makefile` обязателен фолбэк на `tar` и `Source0: %{name}-%{version}.tar.gz` в `lightwm.spec`, чтобы `rpmbuild -bs` не пытался качать несуществующий тег с GitHub.
-8. **Мусор в старом `wm.log` / коде**:
+8. **`wlroots 0.20` + C++20 (`src/compositor/WlrCompat.hpp`)**:
+   - `wlr/render/color.h` и `wlr/types/wlr_scene.h` используют C99 синтаксис `[static N]` в параметрах (и `color.h` транзитивно подтягивается через `wlr_output.h`). Поэтому в `WlrCompat.hpp` `color.h` подключается первым с `#define static` / `#undef static` сразу после `<stdbool.h>/<stdint.h>/<sys/types.h>`, а `wlr_scene.h` оборачивается тем же паттерном.
+   - `wlr_xdg_toplevel_decoration_v1_set_mode` и `wlr_xdg_toplevel_set_*` нельзя вызывать до `base->initialized` (первого коммита клиента), иначе срабатывает assert `surface->initialized` внутри `wlroots`.
+9. **Мусор в старом `wm.log` / коде**:
    - В `WindowManager.cpp` и `wm.log` встречаются рудименты от первичной генерации (например, вызов `ag_unlocker` в старых логах запуска). Не ориентироваться на старые логи как на часть архитектуры.
 
 ---

@@ -39,6 +39,7 @@ find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 add_subdirectory(protocols)
 add_subdirectory(src/core)
 add_subdirectory(src/wm)
+add_subdirectory(src/compositor)
 add_subdirectory(src/shell)
 add_subdirectory(src/settings)
 
