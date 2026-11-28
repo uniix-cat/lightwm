@@ -1,12 +1,10 @@
 #include "compositor/Server.hpp"
+#include "core/IpcProtocol.hpp"
 #include "core/ToolkitTheme.hpp"
 
-#include <QProcessEnvironment>
 #include <QStandardPaths>
-#include <algorithm>
 #include <csignal>
 #include <cstdlib>
-#include <cstring>
 #include <unistd.h>
 
 namespace lightwm::comp {
@@ -31,6 +29,17 @@ Server::~Server() {
     m_newToplevelListener.detach();
     m_newPopupListener.detach();
     m_newDecorationListener.detach();
+
+    if (m_ipc) {
+        m_ipc->stop();
+        m_ipc.reset();
+    }
+    for (auto& [fd, src] : m_ipcEventSources) {
+        (void)fd;
+        if (src) wl_event_source_remove(src);
+    }
+    m_ipcEventSources.clear();
+
     if (m_sigintSource) {
         wl_event_source_remove(m_sigintSource);
         m_sigintSource = nullptr;
@@ -39,10 +48,11 @@ Server::~Server() {
         wl_event_source_remove(m_sigtermSource);
         m_sigtermSource = nullptr;
     }
-    m_toplevels.clear();
 
     if (m_display) {
         wl_display_destroy_clients(m_display);
+        m_workspaces.shutdown();
+        m_layers.shutdown();
         m_input.shutdown();
         m_outputs.shutdown();
         if (m_scene) {
@@ -95,15 +105,37 @@ bool Server::init(const std::string& startupCmd) {
     wlr_primary_selection_v1_device_manager_create(m_display);
     wlr_viewporter_create(m_display);
     wlr_fractional_scale_manager_v1_create(m_display, 1);
+    m_screencopyMgr = wlr_screencopy_manager_v1_create(m_display);
 
     m_scene = wlr_scene_create();
     if (!m_scene) return false;
-    m_backdropLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_bgLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_bottomLayer = wlr_scene_tree_create(&m_scene->tree);
     m_windowLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_topLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_overlayLayer = wlr_scene_tree_create(&m_scene->tree);
 
-    if (!m_outputs.init(m_display, m_backend, m_allocator, m_renderer, m_scene, m_backdropLayer, m_palette)) {
-        return false;
-    }
+    const bool okOut = m_outputs.init(
+        m_display, m_backend, m_allocator, m_renderer, m_scene, m_bgLayer,
+        m_palette, m_config.outputScales,
+        [this](CompositorOutput* out) { m_workspaces.relayoutOutput(out); },
+        [this]() { broadcastIpcState(); });
+    if (!okOut) return false;
+
+    m_workspaces.init(m_windowLayer, &m_outputs, m_config, m_palette, [this]() { broadcastIpcState(); });
+
+    const bool okLayer = m_layers.init(
+        m_display, m_bgLayer, m_bottomLayer, m_topLayer, m_overlayLayer,
+        [this](wlr_output* pref) -> wlr_output* {
+            if (pref) return pref;
+            CompositorOutput* p = m_outputs.primaryOutput();
+            return p ? p->wl : nullptr;
+        },
+        [this](wlr_output* out) { return m_outputs.fullBox(out); },
+        [this](wlr_output* out, const wlr_box& usable) { m_outputs.setUsableBox(out, usable); },
+        [this](wlr_surface* exclusive) { m_input.setExclusiveLayerSurface(exclusive); });
+    if (!okLayer) return false;
+
     if (!m_input.init(this, m_display, m_backend, m_outputs.layout(), m_config)) {
         return false;
     }
@@ -111,7 +143,9 @@ bool Server::init(const std::string& startupCmd) {
     m_xdgShell = wlr_xdg_shell_create(m_display, 5);
     if (!m_xdgShell) return false;
     m_newToplevelListener.attach(&m_xdgShell->events.new_toplevel, [this](void* data) {
-        onNewToplevel(static_cast<wlr_xdg_toplevel*>(data));
+        m_workspaces.addToplevel(
+            static_cast<wlr_xdg_toplevel*>(data),
+            m_input.seat(), m_input.cursorX(), m_input.cursorY());
     });
     m_newPopupListener.attach(&m_xdgShell->events.new_popup, [this](void* data) {
         onNewPopup(static_cast<wlr_xdg_popup*>(data));
@@ -129,6 +163,18 @@ bool Server::init(const std::string& startupCmd) {
     m_socketName = socket;
     ::setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
 
+    m_ipc = std::make_unique<wm::IpcServer>([this](const QJsonObject& cmd) {
+        handleIpcCommand(cmd);
+    });
+    m_ipc->setFdWatchCallback([this](int fd, bool added) {
+        updateIpcFdWatch(fd, added);
+    });
+    const QString ipcPath = ipc::socketPath();
+    if (!m_ipc->start(ipcPath.toStdString())) {
+        wlr_log(WLR_ERROR, "Failed to bind IPC socket at %s", ipcPath.toUtf8().constData());
+        return false;
+    }
+
     auto onSignal = [](int, void* data) -> int {
         static_cast<Server*>(data)->quit();
         return 0;
@@ -136,6 +182,8 @@ bool Server::init(const std::string& startupCmd) {
     wl_event_loop* loop = wl_display_get_event_loop(m_display);
     m_sigintSource = wl_event_loop_add_signal(loop, SIGINT, onSignal, this);
     m_sigtermSource = wl_event_loop_add_signal(loop, SIGTERM, onSignal, this);
+
+    broadcastIpcState();
     return true;
 }
 
@@ -175,6 +223,76 @@ void Server::spawnTerminal() {
     spawnCommand(resolveTerminal(m_config.terminal));
 }
 
+void Server::reloadConfig() {
+    m_config = ConfigStore::load();
+    m_palette = paletteForName(m_config.themeName);
+    ToolkitTheme::applyToProcessEnvironment(m_config);
+    m_outputs.setPalette(m_palette);
+    m_outputs.applyDesiredScales(m_config.outputScales);
+    m_workspaces.applyConfig(m_config, m_palette);
+    m_input.applyConfig(m_config);
+    broadcastIpcState();
+}
+
+void Server::emitShellEvent(const QString& eventName, int delta) {
+    if (!m_ipc) return;
+    QJsonObject ev;
+    ev.insert(QStringLiteral("event"), eventName);
+    if (delta != 0) ev.insert(QStringLiteral("delta"), delta);
+    m_ipc->broadcastState(ev);
+}
+
+void Server::broadcastIpcState() {
+    if (!m_ipc) return;
+    m_ipc->broadcastState(m_workspaces.buildIpcState(m_input.keyboardLayout()));
+}
+
+void Server::handleIpcCommand(const QJsonObject& cmd) {
+    const QString action = cmd.value(QStringLiteral("cmd")).toString();
+    if (action == QStringLiteral("switch_workspace")) {
+        m_workspaces.switchWorkspace(
+            cmd.value(QStringLiteral("workspace")).toInt(1),
+            m_input.seat(), m_input.hasExclusiveFocus());
+    } else if (action == QStringLiteral("toggle_float")) {
+        m_workspaces.toggleFloatFocused(m_input.seat());
+    } else if (action == QStringLiteral("close_focused")) {
+        m_workspaces.closeFocused();
+    } else if (action == QStringLiteral("reload_config")) {
+        reloadConfig();
+    } else if (action == QStringLiteral("spawn_terminal")) {
+        spawnTerminal();
+    } else if (cmd.contains(QStringLiteral("event")) && m_ipc) {
+        m_ipc->broadcastState(cmd);
+    }
+}
+
+void Server::updateIpcFdWatch(int fd, bool added) {
+    if (!m_display || fd < 0) return;
+    if (!added) {
+        auto it = m_ipcEventSources.find(fd);
+        if (it != m_ipcEventSources.end()) {
+            if (it->second) wl_event_source_remove(it->second);
+            m_ipcEventSources.erase(it);
+        }
+        return;
+    }
+
+    wl_event_loop* loop = wl_display_get_event_loop(m_display);
+    wl_event_source* src = wl_event_loop_add_fd(
+        loop, fd, WL_EVENT_READABLE,
+        [](int readyFd, uint32_t, void* data) -> int {
+            auto* self = static_cast<Server*>(data);
+            if (self && self->m_ipc) {
+                self->m_ipc->handleFdReadable(readyFd);
+            }
+            return 0;
+        },
+        this);
+    if (src) {
+        m_ipcEventSources[fd] = src;
+    }
+}
+
 void Server::onNewToplevelDecoration(wlr_xdg_toplevel_decoration_v1* dec) {
     if (!dec || !dec->toplevel || !dec->toplevel->base) return;
     auto* dv = new DecorationView{
@@ -192,7 +310,12 @@ void Server::onNewToplevelDecoration(wlr_xdg_toplevel_decoration_v1* dec) {
             if (dv->dec->toplevel->base->initialized) {
                 applyMode();
                 dv->commitListener.detach();
+                dv->surfaceDestroyListener.detach();
             }
+        });
+        dv->surfaceDestroyListener.attach(&dec->toplevel->base->surface->events.destroy, [dv](void*) {
+            dv->commitListener.detach();
+            dv->surfaceDestroyListener.detach();
         });
     }
     dv->requestModeListener.attach(&dec->events.request_mode, [applyMode](void*) {
@@ -200,6 +323,7 @@ void Server::onNewToplevelDecoration(wlr_xdg_toplevel_decoration_v1* dec) {
     });
     dv->destroyListener.attach(&dec->events.destroy, [dv](void*) {
         dv->commitListener.detach();
+        dv->surfaceDestroyListener.detach();
         dv->requestModeListener.detach();
         dv->destroyListener.detach();
         delete dv;
@@ -224,229 +348,16 @@ void Server::onNewPopup(wlr_xdg_popup* popup) {
             wlr_xdg_surface_schedule_configure(pv->xdgPopup->base);
         }
     });
+    pv->surfaceDestroyListener.attach(&popup->base->surface->events.destroy, [pv](void*) {
+        pv->commitListener.detach();
+        pv->surfaceDestroyListener.detach();
+    });
     pv->destroyListener.attach(&popup->events.destroy, [pv](void*) {
         pv->commitListener.detach();
+        pv->surfaceDestroyListener.detach();
         pv->destroyListener.detach();
         delete pv;
     });
-}
-
-void Server::onNewToplevel(wlr_xdg_toplevel* toplevel) {
-    auto view = std::make_unique<ToplevelView>();
-    view->server = this;
-    view->xdgToplevel = toplevel;
-    view->sceneTree = wlr_scene_xdg_surface_create(m_windowLayer, toplevel->base);
-    view->sceneTree->node.data = view.get();
-    toplevel->base->data = view->sceneTree;
-
-    ToplevelView* raw = view.get();
-
-    view->commitListener.attach(&toplevel->base->surface->events.commit, [this, raw](void*) {
-        if (raw->xdgToplevel->base->initial_commit) {
-            wlr_box outBox{};
-            if (m_outputs.primaryOutputBox(outBox)) {
-                const int gap = std::max(16, m_config.gapsOuter * 2);
-                const int w = std::max(320, outBox.width - gap * 2);
-                const int h = std::max(240, outBox.height - gap * 2);
-                wlr_xdg_toplevel_set_size(raw->xdgToplevel, w, h);
-                raw->x = outBox.x + gap;
-                raw->y = outBox.y + gap;
-                wlr_scene_node_set_position(&raw->sceneTree->node, raw->x, raw->y);
-            } else {
-                wlr_xdg_toplevel_set_size(raw->xdgToplevel, 0, 0);
-            }
-        }
-    });
-
-    view->mapListener.attach(&toplevel->base->surface->events.map, [this, raw](void*) {
-        raw->mapped = true;
-        focusToplevel(raw);
-    });
-
-    view->unmapListener.attach(&toplevel->base->surface->events.unmap, [this, raw](void*) {
-        raw->mapped = false;
-        if (m_opView == raw) {
-            endInteractiveOp();
-        }
-        if (m_focused == raw) {
-            m_focused = nullptr;
-            for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
-                if ((*it).get() != raw && (*it)->mapped) {
-                    focusToplevel((*it).get());
-                    break;
-                }
-            }
-            if (!m_focused) {
-                wlr_seat_keyboard_notify_clear_focus(m_input.seat());
-            }
-        }
-    });
-
-    view->requestMoveListener.attach(&toplevel->events.request_move, [this, raw](void*) {
-        beginInteractiveMove(raw);
-    });
-
-    view->requestResizeListener.attach(&toplevel->events.request_resize, [this, raw](void* data) {
-        auto* ev = static_cast<wlr_xdg_toplevel_resize_event*>(data);
-        beginInteractiveResize(raw, ev->edges);
-    });
-
-    view->requestMaximizeListener.attach(&toplevel->events.request_maximize, [raw](void*) {
-        if (raw->xdgToplevel->base->initialized) {
-            wlr_xdg_surface_schedule_configure(raw->xdgToplevel->base);
-        }
-    });
-
-    view->requestFullscreenListener.attach(&toplevel->events.request_fullscreen, [this, raw](void*) {
-        if (!raw->xdgToplevel->base->initialized) return;
-        const bool fs = raw->xdgToplevel->requested.fullscreen;
-        wlr_xdg_toplevel_set_fullscreen(raw->xdgToplevel, fs);
-        if (fs) {
-            wlr_box box{};
-            if (m_outputs.outputBoxAt(raw->x, raw->y, box)) {
-                raw->x = box.x;
-                raw->y = box.y;
-                wlr_scene_node_set_position(&raw->sceneTree->node, raw->x, raw->y);
-                wlr_xdg_toplevel_set_size(raw->xdgToplevel, box.width, box.height);
-            }
-        }
-    });
-
-    view->destroyListener.attach(&toplevel->events.destroy, [this, raw](void*) {
-        raw->mapListener.detach();
-        raw->unmapListener.detach();
-        raw->commitListener.detach();
-        raw->destroyListener.detach();
-        raw->requestMoveListener.detach();
-        raw->requestResizeListener.detach();
-        raw->requestMaximizeListener.detach();
-        raw->requestFullscreenListener.detach();
-        if (m_opView == raw) {
-            endInteractiveOp();
-        }
-        if (m_focused == raw) {
-            m_focused = nullptr;
-        }
-        m_toplevels.erase(
-            std::remove_if(m_toplevels.begin(), m_toplevels.end(),
-                           [raw](const auto& ptr) { return ptr.get() == raw; }),
-            m_toplevels.end());
-        if (!m_focused) {
-            for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
-                if ((*it)->mapped) {
-                    focusToplevel((*it).get());
-                    break;
-                }
-            }
-        }
-    });
-
-    m_toplevels.push_back(std::move(view));
-}
-
-ToplevelView* Server::toplevelAt(double lx, double ly, wlr_surface** outSurface, double* outSx, double* outSy) {
-    wlr_scene_node* node = wlr_scene_node_at(&m_windowLayer->node, lx, ly, outSx, outSy);
-    if (!node || node->type != WLR_SCENE_NODE_BUFFER) {
-        if (outSurface) *outSurface = nullptr;
-        return nullptr;
-    }
-
-    wlr_scene_buffer* sceneBuf = wlr_scene_buffer_from_node(node);
-    wlr_scene_surface* sceneSurf = wlr_scene_surface_try_from_buffer(sceneBuf);
-    if (outSurface) {
-        *outSurface = sceneSurf ? sceneSurf->surface : nullptr;
-    }
-
-    wlr_scene_tree* tree = node->parent;
-    while (tree && !tree->node.data) {
-        tree = tree->node.parent;
-    }
-    return tree ? static_cast<ToplevelView*>(tree->node.data) : nullptr;
-}
-
-void Server::focusToplevel(ToplevelView* view) {
-    if (!view || !view->mapped) return;
-    if (m_focused && m_focused != view && m_focused->xdgToplevel && m_focused->xdgToplevel->base->initialized) {
-        wlr_xdg_toplevel_set_activated(m_focused->xdgToplevel, false);
-    }
-
-    m_focused = view;
-    wlr_scene_node_raise_to_top(&view->sceneTree->node);
-    if (view->xdgToplevel->base->initialized) {
-        wlr_xdg_toplevel_set_activated(view->xdgToplevel, true);
-    }
-
-    wlr_seat* seat = m_input.seat();
-    if (wlr_keyboard* kb = wlr_seat_get_keyboard(seat)) {
-        wlr_seat_keyboard_notify_enter(
-            seat, view->xdgToplevel->base->surface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
-    }
-}
-
-void Server::closeFocusedToplevel() {
-    if (m_focused && m_focused->xdgToplevel) {
-        wlr_xdg_toplevel_send_close(m_focused->xdgToplevel);
-    }
-}
-
-void Server::cycleFocus() {
-    if (m_toplevels.size() < 2) return;
-    auto it = std::find_if(m_toplevels.begin(), m_toplevels.end(),
-                           [this](const auto& ptr) { return ptr.get() == m_focused; });
-    for (size_t step = 1; step <= m_toplevels.size(); ++step) {
-        const size_t base = (it == m_toplevels.end()) ? 0 : static_cast<size_t>(it - m_toplevels.begin());
-        const size_t idx = (base + step) % m_toplevels.size();
-        if (m_toplevels[idx]->mapped) {
-            focusToplevel(m_toplevels[idx].get());
-            return;
-        }
-    }
-}
-
-void Server::beginInteractiveMove(ToplevelView* view) {
-    if (!view || !view->mapped) return;
-    m_interactiveOp = InteractiveOp::Move;
-    m_opView = view;
-    m_grabX = m_input.cursorX() - view->x;
-    m_grabY = m_input.cursorY() - view->y;
-}
-
-void Server::beginInteractiveResize(ToplevelView* view, uint32_t edges) {
-    if (!view || !view->mapped) return;
-    m_interactiveOp = InteractiveOp::Resize;
-    m_opView = view;
-    m_grabX = m_input.cursorX();
-    m_grabY = m_input.cursorY();
-    m_grabGeo = view->xdgToplevel->base->geometry;
-    m_grabGeo.x += view->x;
-    m_grabGeo.y += view->y;
-    m_resizeEdges = edges;
-}
-
-void Server::updateInteractiveOp(double cursorX, double cursorY) {
-    if (!m_opView) return;
-    if (m_interactiveOp == InteractiveOp::Move) {
-        m_opView->x = static_cast<int>(cursorX - m_grabX);
-        m_opView->y = static_cast<int>(cursorY - m_grabY);
-        wlr_scene_node_set_position(&m_opView->sceneTree->node, m_opView->x, m_opView->y);
-        return;
-    }
-    if (m_interactiveOp == InteractiveOp::Resize) {
-        const int dx = static_cast<int>(cursorX - m_grabX);
-        const int dy = static_cast<int>(cursorY - m_grabY);
-        int newW = m_grabGeo.width;
-        int newH = m_grabGeo.height;
-        if (m_resizeEdges & WLR_EDGE_RIGHT) newW += dx;
-        if (m_resizeEdges & WLR_EDGE_BOTTOM) newH += dy;
-        newW = std::max(160, newW);
-        newH = std::max(120, newH);
-        wlr_xdg_toplevel_set_size(m_opView->xdgToplevel, newW, newH);
-    }
-}
-
-void Server::endInteractiveOp() {
-    m_interactiveOp = InteractiveOp::None;
-    m_opView = nullptr;
 }
 
 } // namespace lightwm::comp

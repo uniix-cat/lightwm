@@ -36,22 +36,28 @@ extern "C" {
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
-// Wrap wlr_scene.h for `[static 4]` array params in rect helpers.
+// Wrap wlr_scene.h for `[static 4]` and wlr_layer_shell_v1.h for `namespace`.
 #define static
+#define namespace wlr_namespace
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#undef namespace
 #undef static
 }
 
@@ -84,7 +90,8 @@ struct WlrListener {
         raw.wl.notify = [](wl_listener* l, void* data) {
             auto* r = reinterpret_cast<Raw*>(l);
             if (r && r->owner && r->owner->callback) {
-                r->owner->callback(data);
+                auto fn = r->owner->callback;
+                fn(data);
             }
         };
         wl_signal_add(signal, &raw.wl);

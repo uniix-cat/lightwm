@@ -3,7 +3,6 @@
 
 #include <linux/input-event-codes.h>
 #include <algorithm>
-#include <cstdlib>
 #include <string>
 
 namespace lightwm::comp {
@@ -43,6 +42,7 @@ void InputController::shutdown() {
     m_requestSetCursorListener.detach();
     m_requestSetSelectionListener.detach();
     m_keyboards.clear();
+    m_exclusiveSurface = nullptr;
 
     if (m_xcursorMgr) {
         wlr_xcursor_manager_destroy(m_xcursorMgr);
@@ -96,35 +96,47 @@ bool InputController::init(
 
     m_cursorButtonListener.attach(&m_cursor->events.button, [this](void* data) {
         auto* ev = static_cast<wlr_pointer_button_event*>(data);
+        auto& ws = m_server->workspaces();
         if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-            if (m_server->hasInteractiveOp()) {
-                m_server->endInteractiveOp();
+            if (ws.hasInteractiveOp()) {
+                ws.endInteractiveOp();
                 return;
             }
             wlr_seat_pointer_notify_button(m_seat, ev->time_msec, ev->button, ev->state);
             return;
         }
 
-        // Check Super+LMB / Super+RMB window drag/resize
+        double sx = 0.0, sy = 0.0;
+        bool layerAcceptsKb = false;
+        if (wlr_surface* topSurf = m_server->layers().surfaceAt(
+                m_cursor->x, m_cursor->y, true, &sx, &sy, &layerAcceptsKb)) {
+            if (layerAcceptsKb) {
+                if (wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat)) {
+                    wlr_seat_keyboard_notify_enter(
+                        m_seat, topSurf, kb->keycodes, kb->num_keycodes, &kb->modifiers);
+                }
+            }
+            wlr_seat_pointer_notify_button(m_seat, ev->time_msec, ev->button, ev->state);
+            return;
+        }
+
         wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat);
         const uint32_t mods = kb ? wlr_keyboard_get_modifiers(kb) : 0;
-        double sx = 0.0, sy = 0.0;
-        wlr_surface* surf = nullptr;
-        ToplevelView* view = m_server->toplevelAt(m_cursor->x, m_cursor->y, &surf, &sx, &sy);
+        wlr_surface* winSurf = nullptr;
+        ToplevelView* view = ws.toplevelAt(m_cursor->x, m_cursor->y, &winSurf, &sx, &sy);
         if (view && (mods & WLR_MODIFIER_LOGO)) {
-            m_server->focusToplevel(view);
+            ws.focusToplevel(view, m_seat, hasExclusiveFocus());
             if (ev->button == BTN_LEFT) {
-                m_server->beginInteractiveMove(view);
+                ws.beginInteractiveMove(view, m_cursor->x, m_cursor->y);
                 return;
             }
             if (ev->button == BTN_RIGHT) {
-                m_server->beginInteractiveResize(view, WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT);
+                ws.beginInteractiveResize(view, WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT, m_cursor->x, m_cursor->y);
                 return;
             }
         }
-
         if (view) {
-            m_server->focusToplevel(view);
+            ws.focusToplevel(view, m_seat, hasExclusiveFocus());
         }
         wlr_seat_pointer_notify_button(m_seat, ev->time_msec, ev->button, ev->state);
     });
@@ -160,6 +172,25 @@ void InputController::applyConfig(const ConfigData& config) {
     for (auto& kbd : m_keyboards) {
         applyKeyboardKeymap(kbd->wl);
     }
+    const std::string cTheme = m_config.cursorTheme.toStdString();
+    const uint32_t cSize = static_cast<uint32_t>(std::clamp(m_config.cursorSize, 12, 96));
+    if (m_xcursorMgr) {
+        wlr_xcursor_manager_destroy(m_xcursorMgr);
+    }
+    m_xcursorMgr = wlr_xcursor_manager_create(cTheme.empty() ? nullptr : cTheme.c_str(), cSize);
+}
+
+void InputController::setExclusiveLayerSurface(wlr_surface* surface) {
+    if (m_exclusiveSurface == surface) return;
+    m_exclusiveSurface = surface;
+    if (m_exclusiveSurface) {
+        if (wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat)) {
+            wlr_seat_keyboard_notify_enter(
+                m_seat, m_exclusiveSurface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
+        }
+    } else if (CompositorOutput* out = m_server->outputs().primaryOutput()) {
+        m_server->workspaces().ensureValidFocus(out, m_seat, false);
+    }
 }
 
 void InputController::onNewInput(wlr_input_device* dev) {
@@ -175,9 +206,7 @@ void InputController::onNewInput(wlr_input_device* dev) {
     }
 
     uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-    if (!m_keyboards.empty()) {
-        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-    }
+    if (!m_keyboards.empty()) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
     wlr_seat_set_capabilities(m_seat, caps);
 }
 
@@ -200,8 +229,19 @@ void InputController::applyKeyboardKeymap(wlr_keyboard* kb) {
     if (xkb_keymap* keymap = xkb_keymap_new_from_names(ctx, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS)) {
         wlr_keyboard_set_keymap(kb, keymap);
         xkb_keymap_unref(keymap);
+        refreshKeyboardLayoutName(kb);
     }
     xkb_context_unref(ctx);
+}
+
+void InputController::refreshKeyboardLayoutName(wlr_keyboard* kb) {
+    if (!kb || !kb->keymap) return;
+    const char* name = xkb_keymap_layout_get_name(kb->keymap, kb->modifiers.group);
+    const QString next = name ? QString::fromUtf8(name) : QStringLiteral("us");
+    if (m_keyboardLayout != next) {
+        m_keyboardLayout = next;
+        m_server->broadcastIpcState();
+    }
 }
 
 void InputController::setupKeyboard(wlr_input_device* dev) {
@@ -216,6 +256,7 @@ void InputController::setupKeyboard(wlr_input_device* dev) {
     entry->modifiersListener.attach(&kb->events.modifiers, [this, kb](void*) {
         wlr_seat_set_keyboard(m_seat, kb);
         wlr_seat_keyboard_notify_modifiers(m_seat, &kb->modifiers);
+        refreshKeyboardLayoutName(kb);
     });
 
     entry->keyListener.attach(&kb->events.key, [this, kb](void* data) {
@@ -260,65 +301,110 @@ void InputController::setupPointer(wlr_input_device* dev) {
     wlr_cursor_attach_input_device(m_cursor, dev);
 }
 
+bool InputController::dispatchAction(const QString& action, const QString& command) {
+    auto& ws = m_server->workspaces();
+    if (action == QStringLiteral("spawn_terminal")) {
+        m_server->spawnTerminal();
+    } else if (action == QStringLiteral("close_focused")) {
+        ws.closeFocused();
+    } else if (action == QStringLiteral("toggle_float")) {
+        ws.toggleFloatFocused(m_seat);
+    } else if (action == QStringLiteral("toggle_fullscreen")) {
+        ws.toggleFullscreenFocused();
+    } else if (action == QStringLiteral("focus_left")) {
+        ws.focusDirection(FocusDirection::Left, m_seat);
+    } else if (action == QStringLiteral("focus_down")) {
+        ws.focusDirection(FocusDirection::Down, m_seat);
+    } else if (action == QStringLiteral("focus_up")) {
+        ws.focusDirection(FocusDirection::Up, m_seat);
+    } else if (action == QStringLiteral("focus_right")) {
+        ws.focusDirection(FocusDirection::Right, m_seat);
+    } else if (action == QStringLiteral("toggle_launcher")) {
+        m_server->emitShellEvent(QStringLiteral("toggle_launcher"));
+    } else if (action == QStringLiteral("lock_screen")) {
+        m_server->emitShellEvent(QStringLiteral("lock_screen"));
+    } else if (action == QStringLiteral("screenshot")) {
+        m_server->emitShellEvent(QStringLiteral("screenshot"));
+    } else if (action == QStringLiteral("audio_raise")) {
+        m_server->emitShellEvent(QStringLiteral("audio_step"), 5);
+    } else if (action == QStringLiteral("audio_lower")) {
+        m_server->emitShellEvent(QStringLiteral("audio_step"), -5);
+    } else if (action == QStringLiteral("audio_mute")) {
+        m_server->emitShellEvent(QStringLiteral("audio_mute_toggle"));
+    } else if (action == QStringLiteral("brightness_up")) {
+        m_server->emitShellEvent(QStringLiteral("brightness_step"), 5);
+    } else if (action == QStringLiteral("brightness_down")) {
+        m_server->emitShellEvent(QStringLiteral("brightness_step"), -5);
+    } else if (action == QStringLiteral("custom")) {
+        m_server->spawnCommand(command.toStdString());
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool InputController::handleShortcut(uint32_t mods, xkb_keysym_t sym) {
     const xkb_keysym_t lower = xkb_keysym_to_lower(sym);
 
-    // Emergency nested exit hotkey
     if (mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT) && lower == XKB_KEY_q) {
         m_server->quit();
         return true;
     }
 
-    // Fallback Stage 1 terminal & close bindings + user-configured shortcuts
+    if (mods == WLR_MODIFIER_LOGO && lower >= XKB_KEY_1 && lower <= XKB_KEY_9) {
+        const int target = static_cast<int>(lower - XKB_KEY_0);
+        m_server->workspaces().switchWorkspace(target, m_seat, hasExclusiveFocus());
+        return true;
+    }
+    if (mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT) && lower >= XKB_KEY_1 && lower <= XKB_KEY_9) {
+        const int target = static_cast<int>(lower - XKB_KEY_0);
+        m_server->workspaces().moveFocusedToWorkspace(target, m_seat, hasExclusiveFocus());
+        return true;
+    }
+    if (mods == WLR_MODIFIER_LOGO && lower == XKB_KEY_Tab) {
+        m_server->workspaces().cycleFocus(m_seat);
+        return true;
+    }
+
     for (const ShortcutEntry& sc : m_config.shortcuts) {
         const uint32_t scMods = parseModMask(sc.mods);
         const xkb_keysym_t scSym = xkb_keysym_to_lower(
             xkb_keysym_from_name(sc.key.toUtf8().constData(), XKB_KEYSYM_CASE_INSENSITIVE));
         if (scSym != XKB_KEY_NoSymbol && mods == scMods && lower == scSym) {
-            if (sc.action == QStringLiteral("spawn_terminal")) {
-                m_server->spawnTerminal();
-                return true;
-            }
-            if (sc.action == QStringLiteral("close_focused")) {
-                m_server->closeFocusedToplevel();
-                return true;
-            }
+            if (dispatchAction(sc.action, sc.command)) return true;
         }
     }
 
-    if (mods == WLR_MODIFIER_LOGO && (lower == XKB_KEY_Return || lower == XKB_KEY_q)) {
+    if (mods == WLR_MODIFIER_LOGO && lower == XKB_KEY_Return) {
         m_server->spawnTerminal();
-        return true;
-    }
-    if (mods == WLR_MODIFIER_LOGO && lower == XKB_KEY_c) {
-        m_server->closeFocusedToplevel();
-        return true;
-    }
-    if (mods == WLR_MODIFIER_LOGO && lower == XKB_KEY_Tab) {
-        m_server->cycleFocus();
         return true;
     }
     return false;
 }
 
 void InputController::processCursorMotion(uint32_t timeMsec) {
-    if (m_server->hasInteractiveOp()) {
-        m_server->updateInteractiveOp(m_cursor->x, m_cursor->y);
+    auto& ws = m_server->workspaces();
+    if (ws.hasInteractiveOp()) {
+        ws.updateInteractiveOp(m_cursor->x, m_cursor->y);
         return;
     }
 
     double sx = 0.0, sy = 0.0;
-    wlr_surface* surf = nullptr;
-    ToplevelView* view = m_server->toplevelAt(m_cursor->x, m_cursor->y, &surf, &sx, &sy);
-    if (!view) {
+    wlr_surface* surf = m_server->layers().surfaceAt(m_cursor->x, m_cursor->y, true, &sx, &sy, nullptr);
+    if (!surf) {
+        ws.toplevelAt(m_cursor->x, m_cursor->y, &surf, &sx, &sy);
+    }
+    if (!surf) {
+        surf = m_server->layers().surfaceAt(m_cursor->x, m_cursor->y, false, &sx, &sy, nullptr);
+    }
+
+    if (!surf) {
         wlr_cursor_set_xcursor(m_cursor, m_xcursorMgr, "default");
-    }
-    if (surf) {
-        wlr_seat_pointer_notify_enter(m_seat, surf, sx, sy);
-        wlr_seat_pointer_notify_motion(m_seat, timeMsec, sx, sy);
-    } else {
         wlr_seat_pointer_notify_clear_focus(m_seat);
+        return;
     }
+    wlr_seat_pointer_notify_enter(m_seat, surf, sx, sy);
+    wlr_seat_pointer_notify_motion(m_seat, timeMsec, sx, sy);
 }
 
 } // namespace lightwm::comp

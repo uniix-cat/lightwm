@@ -60,16 +60,23 @@ bool IpcServer::start(const std::string& socketPath) {
         m_listenFd = -1;
         return false;
     }
+    if (m_fdWatchCb) {
+        m_fdWatchCb(m_listenFd, true);
+    }
     return true;
 }
 
 void IpcServer::stop() {
     for (auto& c : m_clients) {
-        if (c.fd >= 0) ::close(c.fd);
+        if (c.fd >= 0) {
+            if (m_fdWatchCb) m_fdWatchCb(c.fd, false);
+            ::close(c.fd);
+        }
     }
     m_clients.clear();
 
     if (m_listenFd >= 0) {
+        if (m_fdWatchCb) m_fdWatchCb(m_listenFd, false);
         ::close(m_listenFd);
         m_listenFd = -1;
     }
@@ -116,6 +123,9 @@ void IpcServer::acceptPending() {
             break;
         }
         m_clients.push_back(Client{cfd, {}});
+        if (m_fdWatchCb) {
+            m_fdWatchCb(cfd, true);
+        }
 
         if (!m_lastState.isEmpty()) {
             QByteArray line = QJsonDocument(m_lastState).toJson(QJsonDocument::Compact) + '\n';
@@ -160,9 +170,26 @@ void IpcServer::readClient(size_t index) {
     }
 }
 
+void IpcServer::handleFdReadable(int fd) {
+    if (fd == m_listenFd) {
+        acceptPending();
+        return;
+    }
+    for (size_t i = 0; i < m_clients.size(); ++i) {
+        if (m_clients[i].fd == fd) {
+            readClient(i);
+            break;
+        }
+    }
+}
+
 void IpcServer::removeClient(size_t index) {
     if (index < m_clients.size()) {
-        ::close(m_clients[index].fd);
+        const int fd = m_clients[index].fd;
+        if (m_fdWatchCb && fd >= 0) {
+            m_fdWatchCb(fd, false);
+        }
+        ::close(fd);
         m_clients.erase(m_clients.begin() + static_cast<ptrdiff_t>(index));
     }
 }

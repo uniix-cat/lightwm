@@ -3,7 +3,7 @@
 #include "compositor/WlrCompat.hpp"
 #include "core/Config.hpp"
 
-#include <functional>
+#include <QString>
 #include <memory>
 #include <vector>
 
@@ -18,7 +18,7 @@ struct KeyboardDevice {
     WlrListener destroyListener;
 };
 
-// Manages wlroots seat, XKB keyboard shortcuts/forwarding, cursor, and pointer interaction.
+// Manages wlroots seat, XKB layouts/shortcuts, pointer cursor & routing across layer/window trees.
 class InputController {
 public:
     InputController() = default;
@@ -33,19 +33,24 @@ public:
         const ConfigData& config);
 
     void applyConfig(const ConfigData& config);
+    void setExclusiveLayerSurface(wlr_surface* surface);
 
     wlr_seat* seat() const { return m_seat; }
     wlr_cursor* cursor() const { return m_cursor; }
     double cursorX() const { return m_cursor ? m_cursor->x : 0.0; }
     double cursorY() const { return m_cursor ? m_cursor->y : 0.0; }
+    const QString& keyboardLayout() const { return m_keyboardLayout; }
+    bool hasExclusiveFocus() const { return m_exclusiveSurface != nullptr; }
 
 private:
     void onNewInput(wlr_input_device* dev);
     void setupKeyboard(wlr_input_device* dev);
     void setupPointer(wlr_input_device* dev);
     void applyKeyboardKeymap(wlr_keyboard* kb);
+    void refreshKeyboardLayoutName(wlr_keyboard* kb);
 
     bool handleShortcut(uint32_t mods, xkb_keysym_t sym);
+    bool dispatchAction(const QString& action, const QString& command);
     void processCursorMotion(uint32_t timeMsec);
 
     Server* m_server = nullptr;
@@ -53,6 +58,8 @@ private:
     wlr_cursor* m_cursor = nullptr;
     wlr_xcursor_manager* m_xcursorMgr = nullptr;
     ConfigData m_config;
+    QString m_keyboardLayout = QStringLiteral("us");
+    wlr_surface* m_exclusiveSurface = nullptr;
 
     WlrListener m_newInputListener;
     WlrListener m_cursorMotionListener;

@@ -1,56 +1,38 @@
 #pragma once
 
 #include "compositor/InputController.hpp"
+#include "compositor/LayerShell.hpp"
 #include "compositor/OutputPipeline.hpp"
 #include "compositor/WlrCompat.hpp"
+#include "compositor/WorkspaceManager.hpp"
 #include "core/Config.hpp"
 #include "core/Theme.hpp"
+#include "wm/IpcServer.hpp"
 
+#include <QJsonObject>
 #include <memory>
 #include <string>
-#include <vector>
+#include <unordered_map>
 
 namespace lightwm::comp {
-
-enum class InteractiveOp {
-    None,
-    Move,
-    Resize,
-};
-
-struct ToplevelView {
-    class Server* server = nullptr;
-    wlr_xdg_toplevel* xdgToplevel = nullptr;
-    wlr_scene_tree* sceneTree = nullptr;
-    int x = 0;
-    int y = 0;
-    bool mapped = false;
-
-    WlrListener mapListener;
-    WlrListener unmapListener;
-    WlrListener commitListener;
-    WlrListener destroyListener;
-    WlrListener requestMoveListener;
-    WlrListener requestResizeListener;
-    WlrListener requestMaximizeListener;
-    WlrListener requestFullscreenListener;
-};
 
 struct PopupView {
     wlr_xdg_popup* xdgPopup = nullptr;
     wlr_scene_tree* sceneTree = nullptr;
     WlrListener commitListener;
+    WlrListener surfaceDestroyListener;
     WlrListener destroyListener;
 };
 
 struct DecorationView {
     wlr_xdg_toplevel_decoration_v1* dec = nullptr;
     WlrListener commitListener;
+    WlrListener surfaceDestroyListener;
     WlrListener requestModeListener;
     WlrListener destroyListener;
 };
 
-// Stage 1 wlroots 0.20 compositor server orchestrating display, scene, xdg_shell, output, and input.
+// Compositor orchestrator owning Wayland display, wlroots backend/scene, protocols, and IPC.
 class Server {
 public:
     Server() = default;
@@ -62,53 +44,52 @@ public:
 
     void spawnCommand(const std::string& cmd);
     void spawnTerminal();
+    void reloadConfig();
 
-    ToplevelView* toplevelAt(double lx, double ly, wlr_surface** outSurface, double* outSx, double* outSy);
-    void focusToplevel(ToplevelView* view);
-    void closeFocusedToplevel();
-    void cycleFocus();
+    void emitShellEvent(const QString& eventName, int delta = 0);
+    void broadcastIpcState();
 
-    void beginInteractiveMove(ToplevelView* view);
-    void beginInteractiveResize(ToplevelView* view, uint32_t edges);
-    void updateInteractiveOp(double cursorX, double cursorY);
-    void endInteractiveOp();
-    bool hasInteractiveOp() const { return m_interactiveOp != InteractiveOp::None; }
+    OutputPipeline& outputs() { return m_outputs; }
+    LayerShellController& layers() { return m_layers; }
+    WorkspaceManager& workspaces() { return m_workspaces; }
+    InputController& input() { return m_input; }
 
 private:
-    void onNewToplevel(wlr_xdg_toplevel* toplevel);
-    void onNewPopup(wlr_xdg_popup* popup);
     void onNewToplevelDecoration(wlr_xdg_toplevel_decoration_v1* dec);
+    void onNewPopup(wlr_xdg_popup* popup);
+    void handleIpcCommand(const QJsonObject& cmd);
+    void updateIpcFdWatch(int fd, bool added);
 
     wl_display* m_display = nullptr;
     wlr_backend* m_backend = nullptr;
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
     wlr_scene* m_scene = nullptr;
-    wlr_scene_tree* m_backdropLayer = nullptr;
+
+    wlr_scene_tree* m_bgLayer = nullptr;
+    wlr_scene_tree* m_bottomLayer = nullptr;
     wlr_scene_tree* m_windowLayer = nullptr;
+    wlr_scene_tree* m_topLayer = nullptr;
+    wlr_scene_tree* m_overlayLayer = nullptr;
+
     wlr_xdg_shell* m_xdgShell = nullptr;
     wlr_xdg_decoration_manager_v1* m_xdgDecorationMgr = nullptr;
+    wlr_screencopy_manager_v1* m_screencopyMgr = nullptr;
 
     ConfigData m_config;
     ThemePalette m_palette;
     OutputPipeline m_outputs;
+    LayerShellController m_layers;
+    WorkspaceManager m_workspaces;
     InputController m_input;
+    std::unique_ptr<wm::IpcServer> m_ipc;
+    std::unordered_map<int, wl_event_source*> m_ipcEventSources;
 
     WlrListener m_newToplevelListener;
     WlrListener m_newPopupListener;
     WlrListener m_newDecorationListener;
     wl_event_source* m_sigintSource = nullptr;
     wl_event_source* m_sigtermSource = nullptr;
-
-    std::vector<std::unique_ptr<ToplevelView>> m_toplevels;
-    ToplevelView* m_focused = nullptr;
-
-    InteractiveOp m_interactiveOp = InteractiveOp::None;
-    ToplevelView* m_opView = nullptr;
-    double m_grabX = 0.0;
-    double m_grabY = 0.0;
-    wlr_box m_grabGeo{};
-    uint32_t m_resizeEdges = 0;
 
     std::string m_socketName;
     std::string m_startupCmd;
