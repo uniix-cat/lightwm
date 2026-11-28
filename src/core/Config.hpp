@@ -29,6 +29,9 @@ struct ConfigData {
     bool blurEnabled = true;
     int blurStrength = 48;     // 0..64 (MultiEffect.blurMax)
     double glassOpacity = 0.50; // 0.15..0.95
+    double activeWindowOpacity = 1.00;   // 0.20..1.00
+    double inactiveWindowOpacity = 0.90; // 0.20..1.00
+    double terminalOpacity = 0.88;       // 0.20..1.00
 
     // Workspaces & tiling
     int workspaceCount = 9;

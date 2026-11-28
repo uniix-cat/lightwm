@@ -65,6 +65,9 @@ ConfigData ConfigStore::load() {
     cfg.blurEnabled = root.value(QStringLiteral("blurEnabled")).toBool(cfg.blurEnabled);
     cfg.blurStrength = qBound(0, root.value(QStringLiteral("blurStrength")).toInt(cfg.blurStrength), 64);
     cfg.glassOpacity = qBound(0.15, root.value(QStringLiteral("glassOpacity")).toDouble(cfg.glassOpacity), 0.95);
+    cfg.activeWindowOpacity = qBound(0.20, root.value(QStringLiteral("activeWindowOpacity")).toDouble(cfg.activeWindowOpacity), 1.0);
+    cfg.inactiveWindowOpacity = qBound(0.20, root.value(QStringLiteral("inactiveWindowOpacity")).toDouble(cfg.inactiveWindowOpacity), 1.0);
+    cfg.terminalOpacity = qBound(0.20, root.value(QStringLiteral("terminalOpacity")).toDouble(cfg.terminalOpacity), 1.0);
 
     cfg.workspaceCount = qBound(1, root.value(QStringLiteral("workspaceCount")).toInt(cfg.workspaceCount), 12);
     cfg.dwindleSplitRatio = qBound(0.2, root.value(QStringLiteral("dwindleSplitRatio")).toDouble(cfg.dwindleSplitRatio), 0.8);
@@ -139,6 +142,9 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("blurEnabled"), cfg.blurEnabled);
     root.insert(QStringLiteral("blurStrength"), cfg.blurStrength);
     root.insert(QStringLiteral("glassOpacity"), cfg.glassOpacity);
+    root.insert(QStringLiteral("activeWindowOpacity"), cfg.activeWindowOpacity);
+    root.insert(QStringLiteral("inactiveWindowOpacity"), cfg.inactiveWindowOpacity);
+    root.insert(QStringLiteral("terminalOpacity"), cfg.terminalOpacity);
 
     root.insert(QStringLiteral("workspaceCount"), cfg.workspaceCount);
     root.insert(QStringLiteral("dwindleSplitRatio"), cfg.dwindleSplitRatio);

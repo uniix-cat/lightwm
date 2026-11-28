@@ -1,0 +1,782 @@
+#include "compositor/ShaderRenderer.hpp"
+#include "compositor/OutputPipeline.hpp"
+#include "compositor/WorkspaceManager.hpp"
+
+#include <QFile>
+#include <QFileInfo>
+#include <GLES2/gl2ext.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <unistd.h>
+
+namespace lightwm::comp {
+
+namespace {
+
+constexpr const char* kFallbackQuadVert = R"(
+attribute vec2 aPos;
+uniform vec2 uViewport;
+uniform vec4 uRect;
+uniform vec4 uSrcUv;
+uniform vec2 uClipOrigin;
+varying vec2 vUv;
+varying vec2 vLocalPos;
+void main() {
+    vec2 px = uRect.xy + aPos * uRect.zw;
+    vec2 ndc = (px / uViewport) * 2.0 - 1.0;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+    vUv = uSrcUv.xy + aPos * uSrcUv.zw;
+    vLocalPos = px - uClipOrigin;
+}
+)";
+
+constexpr const char* kFallbackSurfaceFrag = R"(
+#ifdef USE_EXTERNAL_OES
+#extension GL_OES_EGL_image_external : require
+precision mediump float;
+uniform samplerExternalOES uTex;
+#else
+precision mediump float;
+uniform sampler2D uTex;
+#endif
+uniform vec2 uClipSize;
+uniform float uRadius;
+uniform float uOpacity;
+uniform float uForceOpaque;
+varying vec2 vUv;
+varying vec2 vLocalPos;
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+void main() {
+    vec4 col = texture2D(uTex, vUv);
+    if (uForceOpaque > 0.5) col.a = 1.0;
+    float mask = 1.0;
+    if (uClipSize.x > 0.0 && uClipSize.y > 0.0 && uRadius > 0.0) {
+        vec2 halfSize = 0.5 * uClipSize;
+        float r = min(uRadius, min(halfSize.x, halfSize.y));
+        float dist = sdRoundedBox(vLocalPos - halfSize, halfSize, r);
+        mask = 1.0 - smoothstep(-0.6, 0.6, dist);
+    }
+    gl_FragColor = col * (uOpacity * mask);
+}
+)";
+
+constexpr const char* kFallbackBorderFrag = R"(
+precision mediump float;
+uniform vec2 uBoxSize;
+uniform float uRadius;
+uniform float uBorderWidth;
+uniform vec4 uBorderColor;
+varying vec2 vLocalPos;
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+void main() {
+    if (uBorderWidth <= 0.0 || uBoxSize.x <= 0.0 || uBoxSize.y <= 0.0) discard;
+    vec2 halfInner = 0.5 * uBoxSize;
+    vec2 p = vLocalPos - halfInner;
+    float innerR = (uRadius > 0.0) ? min(uRadius, min(halfInner.x, halfInner.y)) : 0.0;
+    float outerR = (uRadius > 0.0) ? (innerR + uBorderWidth) : 0.0;
+    float dInner = sdRoundedBox(p, halfInner, innerR);
+    float dOuter = sdRoundedBox(p, halfInner + vec2(uBorderWidth), outerR);
+    float alpha = (1.0 - smoothstep(-0.6, 0.6, dOuter)) * smoothstep(-0.6, 0.6, dInner);
+    if (alpha <= 0.001) discard;
+    gl_FragColor = uBorderColor * alpha;
+}
+)";
+
+constexpr const char* kFallbackBlitFrag = R"(
+precision mediump float;
+uniform sampler2D uTex;
+varying vec2 vUv;
+void main() {
+    gl_FragColor = texture2D(uTex, vUv);
+}
+)";
+
+class EglContextGuard {
+public:
+    EglContextGuard(EGLDisplay dpy, EGLContext ctx)
+        : m_prevDpy(eglGetCurrentDisplay()),
+          m_prevDraw(eglGetCurrentSurface(EGL_DRAW)),
+          m_prevRead(eglGetCurrentSurface(EGL_READ)),
+          m_prevCtx(eglGetCurrentContext()) {
+        if (dpy != EGL_NO_DISPLAY && ctx != EGL_NO_CONTEXT) {
+            m_ok = eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx) == EGL_TRUE;
+        }
+    }
+    ~EglContextGuard() {
+        if (m_prevDpy != EGL_NO_DISPLAY) {
+            eglMakeCurrent(m_prevDpy, m_prevDraw, m_prevRead, m_prevCtx);
+        } else if (m_ok) {
+            EGLDisplay cur = eglGetCurrentDisplay();
+            if (cur != EGL_NO_DISPLAY) {
+                eglMakeCurrent(cur, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+        }
+    }
+    bool ok() const { return m_ok; }
+
+private:
+    EGLDisplay m_prevDpy = EGL_NO_DISPLAY;
+    EGLSurface m_prevDraw = EGL_NO_SURFACE;
+    EGLSurface m_prevRead = EGL_NO_SURFACE;
+    EGLContext m_prevCtx = EGL_NO_CONTEXT;
+    bool m_ok = false;
+};
+
+bool isTerminalView(const ToplevelView* view, const QString& configuredTerminal) {
+    if (!view || !view->xdgToplevel || !view->xdgToplevel->app_id) return false;
+    const QString appId = QString::fromUtf8(view->xdgToplevel->app_id).toLower();
+    if (appId.isEmpty()) return false;
+
+    const QString cfgTerm = QFileInfo(configuredTerminal).fileName().toLower();
+    if (!cfgTerm.isEmpty() && appId.contains(cfgTerm)) {
+        return true;
+    }
+    for (const char* k : {"kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "xterm", "urxvt", "st"}) {
+        if (appId.contains(QLatin1String(k))) return true;
+    }
+    return false;
+}
+
+bool isPopupSurfaceNode(wlr_scene_surface* sceneSurf) {
+    if (!sceneSurf || !sceneSurf->surface) return false;
+    wlr_surface* root = wlr_surface_get_root_surface(sceneSurf->surface);
+    return root && wlr_xdg_popup_try_from_wlr_surface(root) != nullptr;
+}
+
+void computeUvRect(const wlr_scene_buffer* sb, const wlr_texture* tex, float outUv[4]) {
+    float u0 = 0.0f, v0 = 0.0f, du = 1.0f, dv = 1.0f;
+    if (sb->src_box.width > 0.0 && sb->src_box.height > 0.0 && tex->width > 0 && tex->height > 0) {
+        u0 = static_cast<float>(sb->src_box.x / tex->width);
+        v0 = static_cast<float>(sb->src_box.y / tex->height);
+        du = static_cast<float>(sb->src_box.width / tex->width);
+        dv = static_cast<float>(sb->src_box.height / tex->height);
+    }
+    if (sb->transform == WL_OUTPUT_TRANSFORM_FLIPPED || sb->transform == WL_OUTPUT_TRANSFORM_180) {
+        u0 += du;
+        du = -du;
+    }
+    if (sb->transform == WL_OUTPUT_TRANSFORM_FLIPPED_180 || sb->transform == WL_OUTPUT_TRANSFORM_180) {
+        v0 += dv;
+        dv = -dv;
+    }
+    outUv[0] = u0;
+    outUv[1] = v0;
+    outUv[2] = du;
+    outUv[3] = dv;
+}
+
+struct WindowBufferVisitCtx {
+    ShaderRenderer* renderer = nullptr;
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    const CompositorOutput* out = nullptr;
+    float clipX = 0.0f;
+    float clipY = 0.0f;
+    float clipW = 0.0f;
+    float clipH = 0.0f;
+    float radiusPx = 0.0f;
+    float opacity = 1.0f;
+    float viewW = 1.0f;
+    float viewH = 1.0f;
+    bool drawPopups = false;
+};
+
+} // namespace
+
+ShaderRenderer::~ShaderRenderer() {
+    shutdown();
+}
+
+bool ShaderRenderer::init(wlr_renderer* renderer) {
+    shutdown();
+    if (!renderer || !wlr_renderer_is_gles2(renderer)) {
+        wlr_log(WLR_INFO, "ShaderRenderer disabled: renderer is not GLES2");
+        return false;
+    }
+
+    m_renderer = renderer;
+    m_wlrEgl = wlr_gles2_renderer_get_egl(renderer);
+    if (!m_wlrEgl) return false;
+    m_eglDisplay = wlr_egl_get_display(m_wlrEgl);
+    m_eglContext = wlr_egl_get_context(m_wlrEgl);
+    if (m_eglDisplay == EGL_NO_DISPLAY || m_eglContext == EGL_NO_CONTEXT) {
+        return false;
+    }
+
+    m_hasExternalOes = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external");
+
+    EglContextGuard guard(m_eglDisplay, m_eglContext);
+    if (!guard.ok()) {
+        wlr_log(WLR_ERROR, "ShaderRenderer failed to bind EGL context");
+        return false;
+    }
+
+    static constexpr GLfloat kQuadVerts[8] = {
+        0.0f, 0.0f,
+        1.0f, 0.0f,
+        0.0f, 1.0f,
+        1.0f, 1.0f,
+    };
+    glGenBuffers(1, &m_quadVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    if (!compileAllPrograms()) {
+        shutdown();
+        return false;
+    }
+
+    m_ready = true;
+    wlr_log(WLR_INFO, "ShaderRenderer GLES2 FBO pipeline initialized (external_oes=%s)",
+            m_hasExternalOes ? "yes" : "no");
+    return true;
+}
+
+void ShaderRenderer::shutdown() {
+    if (m_eglDisplay != EGL_NO_DISPLAY && m_eglContext != EGL_NO_CONTEXT) {
+        EglContextGuard guard(m_eglDisplay, m_eglContext);
+        if (guard.ok()) {
+            for (auto& [out, fbo] : m_outputFbos) {
+                (void)out;
+                destroyOutputFbo(fbo);
+            }
+            destroyProgram(m_surface2d);
+            destroyProgram(m_surfaceOes);
+            destroyProgram(m_border);
+            destroyProgram(m_blit);
+            if (m_quadVbo) {
+                glDeleteBuffers(1, &m_quadVbo);
+                m_quadVbo = 0;
+            }
+        }
+    }
+    m_outputFbos.clear();
+    m_ready = false;
+    m_renderer = nullptr;
+    m_wlrEgl = nullptr;
+    m_eglDisplay = EGL_NO_DISPLAY;
+    m_eglContext = EGL_NO_CONTEXT;
+}
+
+void ShaderRenderer::releaseOutput(wlr_output* output) {
+    auto it = m_outputFbos.find(output);
+    if (it == m_outputFbos.end()) return;
+    if (m_eglDisplay != EGL_NO_DISPLAY && m_eglContext != EGL_NO_CONTEXT) {
+        EglContextGuard guard(m_eglDisplay, m_eglContext);
+        if (guard.ok()) {
+            destroyOutputFbo(it->second);
+        }
+    }
+    m_outputFbos.erase(it);
+}
+
+std::string ShaderRenderer::loadShaderSource(const char* filename, const char* fallback) const {
+    QString exeDir;
+    char exeBuf[4096]{};
+    const ssize_t len = ::readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
+    if (len > 0) {
+        exeBuf[len] = '\0';
+        exeDir = QString::fromStdString(std::filesystem::path(exeBuf).parent_path().string());
+    }
+
+    const std::array<QString, 3> candidates = {
+        exeDir.isEmpty() ? QString() : (exeDir + QStringLiteral("/shaders/") + QLatin1String(filename)),
+        QStringLiteral("/usr/share/lightwm/shaders/") + QLatin1String(filename),
+        QStringLiteral("/home/ucat/lightwm/src/compositor/shaders/") + QLatin1String(filename),
+    };
+    for (const QString& path : candidates) {
+        if (path.isEmpty()) continue;
+        QFile f(path);
+        if (f.exists() && f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return f.readAll().toStdString();
+        }
+    }
+    return fallback ? std::string(fallback) : std::string();
+}
+
+GLuint ShaderRenderer::compileShader(GLenum type, const std::string& source) {
+    GLuint shader = glCreateShader(type);
+    if (!shader) return 0;
+    const char* ptr = source.c_str();
+    const GLint len = static_cast<GLint>(source.size());
+    glShaderSource(shader, 1, &ptr, &len);
+    glCompileShader(shader);
+
+    GLint compiled = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (!compiled) {
+        char logBuf[512]{};
+        glGetShaderInfoLog(shader, sizeof(logBuf), nullptr, logBuf);
+        wlr_log(WLR_ERROR, "Shader compile error: %s", logBuf);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+bool ShaderRenderer::linkProgram(GlProgram& prog, const std::string& vertSrc, const std::string& fragSrc) {
+    GLuint vs = compileShader(GL_VERTEX_SHADER, vertSrc);
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragSrc);
+    if (!vs || !fs) {
+        if (vs) glDeleteShader(vs);
+        if (fs) glDeleteShader(fs);
+        return false;
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char logBuf[512]{};
+        glGetProgramInfoLog(program, sizeof(logBuf), nullptr, logBuf);
+        wlr_log(WLR_ERROR, "Shader link error: %s", logBuf);
+        glDeleteProgram(program);
+        return false;
+    }
+
+    prog.id = program;
+    prog.aPos = glGetAttribLocation(program, "aPos");
+    prog.uViewport = glGetUniformLocation(program, "uViewport");
+    prog.uRect = glGetUniformLocation(program, "uRect");
+    prog.uSrcUv = glGetUniformLocation(program, "uSrcUv");
+    prog.uClipOrigin = glGetUniformLocation(program, "uClipOrigin");
+    prog.uClipSize = glGetUniformLocation(program, "uClipSize");
+    prog.uRadius = glGetUniformLocation(program, "uRadius");
+    prog.uOpacity = glGetUniformLocation(program, "uOpacity");
+    prog.uForceOpaque = glGetUniformLocation(program, "uForceOpaque");
+    prog.uBoxSize = glGetUniformLocation(program, "uBoxSize");
+    prog.uBorderWidth = glGetUniformLocation(program, "uBorderWidth");
+    prog.uBorderColor = glGetUniformLocation(program, "uBorderColor");
+    prog.uTex = glGetUniformLocation(program, "uTex");
+    return true;
+}
+
+bool ShaderRenderer::compileAllPrograms() {
+    const std::string vert = loadShaderSource("quad.vert", kFallbackQuadVert);
+    const std::string surfFrag = loadShaderSource("surface.frag", kFallbackSurfaceFrag);
+    const std::string borderFrag = loadShaderSource("border.frag", kFallbackBorderFrag);
+    const std::string blitFrag = loadShaderSource("blit.frag", kFallbackBlitFrag);
+
+    if (!linkProgram(m_surface2d, vert, surfFrag)) return false;
+    if (m_hasExternalOes) {
+        if (!linkProgram(m_surfaceOes, vert, std::string("#define USE_EXTERNAL_OES\n") + surfFrag)) {
+            wlr_log(WLR_INFO, "Failed to compile external OES shader; OES textures disabled");
+            m_hasExternalOes = false;
+        }
+    }
+    if (!linkProgram(m_border, vert, borderFrag)) return false;
+    if (!linkProgram(m_blit, vert, blitFrag)) return false;
+    return true;
+}
+
+void ShaderRenderer::destroyProgram(GlProgram& p) {
+    if (p.id) {
+        glDeleteProgram(p.id);
+        p.id = 0;
+    }
+}
+
+bool ShaderRenderer::ensureOutputFbo(OutputFbo& target, int width, int height) {
+    if (width <= 0 || height <= 0) return false;
+    if (target.fbo && target.tex && target.width == width && target.height == height) {
+        return true;
+    }
+    destroyOutputFbo(target);
+
+    glGenTextures(1, &target.tex);
+    glBindTexture(GL_TEXTURE_2D, target.tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &target.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.tex, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        wlr_log(WLR_ERROR, "Offscreen FBO incomplete: 0x%x", status);
+        destroyOutputFbo(target);
+        return false;
+    }
+    target.width = width;
+    target.height = height;
+    return true;
+}
+
+void ShaderRenderer::destroyOutputFbo(OutputFbo& target) {
+    if (target.fbo) {
+        glDeleteFramebuffers(1, &target.fbo);
+        target.fbo = 0;
+    }
+    if (target.tex) {
+        glDeleteTextures(1, &target.tex);
+        target.tex = 0;
+    }
+    target.width = 0;
+    target.height = 0;
+}
+
+void ShaderRenderer::drawSceneBuffer(
+    wlr_scene_buffer* sceneBuf,
+    float scaleX,
+    float scaleY,
+    const CompositorOutput* out,
+    float clipX,
+    float clipY,
+    float clipW,
+    float clipH,
+    float radiusPx,
+    float opacity,
+    float viewW,
+    float viewH) {
+    if (!sceneBuf || !out) return;
+    wlr_scene_surface* sceneSurf = wlr_scene_surface_try_from_buffer(sceneBuf);
+    if (!sceneSurf || !sceneSurf->surface) return;
+
+    wlr_texture* tex = wlr_surface_get_texture(sceneSurf->surface);
+    if (!tex || !wlr_texture_is_gles2(tex)) return;
+
+    wlr_gles2_texture_attribs attribs{};
+    wlr_gles2_texture_get_attribs(tex, &attribs);
+    if (!attribs.tex) return;
+
+    const bool isExternal = (attribs.target == GL_TEXTURE_EXTERNAL_OES);
+    if (isExternal && !m_hasExternalOes) return;
+    const GlProgram& prog = isExternal ? m_surfaceOes : m_surface2d;
+
+    int lx = 0, ly = 0;
+    if (!wlr_scene_node_coords(&sceneBuf->node, &lx, &ly)) return;
+
+    const int logicalW = (sceneBuf->dst_width > 0) ? sceneBuf->dst_width : sceneSurf->surface->current.width;
+    const int logicalH = (sceneBuf->dst_height > 0) ? sceneBuf->dst_height : sceneSurf->surface->current.height;
+    if (logicalW <= 0 || logicalH <= 0) return;
+
+    const float dstX = static_cast<float>(lx - out->fullBox.x) * scaleX;
+    const float dstY = static_cast<float>(ly - out->fullBox.y) * scaleY;
+    const float dstW = static_cast<float>(logicalW) * scaleX;
+    const float dstH = static_cast<float>(logicalH) * scaleY;
+
+    float uv[4]{};
+    computeUvRect(sceneBuf, tex, uv);
+
+    glUseProgram(prog.id);
+    glUniform2f(prog.uViewport, viewW, viewH);
+    glUniform4f(prog.uRect, dstX, dstY, dstW, dstH);
+    glUniform4f(prog.uSrcUv, uv[0], uv[1], uv[2], uv[3]);
+    glUniform2f(prog.uClipOrigin, clipX, clipY);
+    glUniform2f(prog.uClipSize, clipW, clipH);
+    glUniform1f(prog.uRadius, radiusPx);
+    glUniform1f(prog.uOpacity, std::clamp(opacity * sceneBuf->opacity, 0.0f, 1.0f));
+    glUniform1f(prog.uForceOpaque, attribs.has_alpha ? 0.0f : 1.0f);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(attribs.target, attribs.tex);
+    glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER,
+                    sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER,
+                    sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
+    glUniform1i(prog.uTex, 0);
+
+    glEnableVertexAttribArray(static_cast<GLuint>(prog.aPos));
+    glVertexAttribPointer(static_cast<GLuint>(prog.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(prog.aPos));
+    glBindTexture(attribs.target, 0);
+}
+
+void ShaderRenderer::drawTreeBuffers(
+    wlr_scene_tree* tree,
+    float scaleX,
+    float scaleY,
+    const CompositorOutput* out,
+    float viewW,
+    float viewH) {
+    if (!tree) return;
+    struct TreeCtx {
+        ShaderRenderer* self;
+        float sx, sy;
+        const CompositorOutput* out;
+        float vw, vh;
+    } ctx{this, scaleX, scaleY, out, viewW, viewH};
+
+    wlr_scene_node_for_each_buffer(
+        &tree->node,
+        [](wlr_scene_buffer* sb, int, int, void* data) {
+            auto* c = static_cast<TreeCtx*>(data);
+            c->self->drawSceneBuffer(
+                sb, c->sx, c->sy, c->out,
+                0.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, c->vw, c->vh);
+        },
+        &ctx);
+}
+
+void ShaderRenderer::drawBorder(
+    float x,
+    float y,
+    float w,
+    float h,
+    float bw,
+    float radiusPx,
+    const float color[4],
+    float viewW,
+    float viewH) {
+    if (bw <= 0.0f || w <= 0.0f || h <= 0.0f) return;
+
+    glUseProgram(m_border.id);
+    glUniform2f(m_border.uViewport, viewW, viewH);
+    glUniform4f(m_border.uRect, x - bw, y - bw, w + 2.0f * bw, h + 2.0f * bw);
+    glUniform4f(m_border.uSrcUv, 0.0f, 0.0f, 1.0f, 1.0f);
+    glUniform2f(m_border.uClipOrigin, x, y);
+    glUniform2f(m_border.uBoxSize, w, h);
+    glUniform1f(m_border.uRadius, radiusPx);
+    glUniform1f(m_border.uBorderWidth, bw);
+    glUniform4f(m_border.uBorderColor, color[0], color[1], color[2], color[3]);
+
+    glEnableVertexAttribArray(static_cast<GLuint>(m_border.aPos));
+    glVertexAttribPointer(static_cast<GLuint>(m_border.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(m_border.aPos));
+}
+
+bool ShaderRenderer::renderOutput(
+    CompositorOutput* out,
+    wlr_scene_tree* bgLayer,
+    wlr_scene_tree* bottomLayer,
+    wlr_scene_tree* windowLayer,
+    wlr_scene_tree* topLayer,
+    wlr_scene_tree* overlayLayer,
+    const WorkspaceManager& workspaces,
+    const ConfigData& config,
+    const ThemePalette& palette) {
+    if (!m_ready || !out || !out->wl || out->fullBox.width <= 0 || out->fullBox.height <= 0) {
+        return false;
+    }
+
+    wlr_output_state outState{};
+    wlr_output_state_init(&outState);
+    if (!wlr_output_configure_primary_swapchain(out->wl, &outState, &out->swapchain)) {
+        wlr_output_state_finish(&outState);
+        return false;
+    }
+    wlr_buffer* outBuf = wlr_swapchain_acquire(out->swapchain);
+    if (!outBuf) {
+        wlr_output_state_finish(&outState);
+        return false;
+    }
+
+    const int bufW = outBuf->width;
+    const int bufH = outBuf->height;
+    const float viewW = static_cast<float>(bufW);
+    const float viewH = static_cast<float>(bufH);
+    const float scaleX = viewW / static_cast<float>(out->fullBox.width);
+    const float scaleY = viewH / static_cast<float>(out->fullBox.height);
+    const float scaleAvg = 0.5f * (scaleX + scaleY);
+
+    {
+        EglContextGuard guard(m_eglDisplay, m_eglContext);
+        if (!guard.ok()) {
+            wlr_buffer_unlock(outBuf);
+            wlr_output_state_finish(&outState);
+            return false;
+        }
+
+        OutputFbo& sceneTarget = m_outputFbos[out->wl];
+        if (!ensureOutputFbo(sceneTarget, bufW, bufH)) {
+            wlr_buffer_unlock(outBuf);
+            wlr_output_state_finish(&outState);
+            return false;
+        }
+
+        const GLuint outFbo = wlr_gles2_renderer_get_buffer_fbo(m_renderer, outBuf);
+        if (!outFbo) {
+            wlr_buffer_unlock(outBuf);
+            wlr_output_state_finish(&outState);
+            return false;
+        }
+
+        // Render scene passes into offscreen FBO (sceneTarget.fbo -> sceneTarget.tex)
+        glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget.fbo);
+        glViewport(0, 0, bufW, bufH);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+        glClearColor(
+            static_cast<float>(palette.background.redF()),
+            static_cast<float>(palette.background.greenF()),
+            static_cast<float>(palette.background.blueF()),
+            1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
+
+        // 1. Background & Bottom LayerShell layers
+        drawTreeBuffers(bgLayer, scaleX, scaleY, out, viewW, viewH);
+        drawTreeBuffers(bottomLayer, scaleX, scaleY, out, viewW, viewH);
+
+        // 2. Windows on active workspace in stacking order: tiled -> floating -> fullscreen
+        const float activeCol[4] = {
+            static_cast<float>(palette.borderActive.redF()),
+            static_cast<float>(palette.borderActive.greenF()),
+            static_cast<float>(palette.borderActive.blueF()),
+            1.0f,
+        };
+        const float inactiveCol[4] = {
+            static_cast<float>(palette.borderInactive.redF()),
+            static_cast<float>(palette.borderInactive.greenF()),
+            static_cast<float>(palette.borderInactive.blueF()),
+            1.0f,
+        };
+
+        auto renderWindowPass = [&](const ToplevelView* v, bool popupsOnly) {
+            const wm::Rect r = workspaces.viewRect(v, out);
+            const wlr_box geo = v->xdgToplevel->base->geometry;
+            const int cw = (geo.width > 0) ? geo.width : r.width;
+            const int ch = (geo.height > 0) ? geo.height : r.height;
+            const float clipX = static_cast<float>(r.x - out->fullBox.x) * scaleX;
+            const float clipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
+            const float clipW = static_cast<float>(cw) * scaleX;
+            const float clipH = static_cast<float>(ch) * scaleY;
+            const float radiusPx = v->fullscreen ? 0.0f : std::max(0, config.cornerRadius) * scaleAvg;
+
+            const bool isFocused = (v == workspaces.focused());
+            float opacity = isFocused
+                                ? static_cast<float>(config.activeWindowOpacity)
+                                : static_cast<float>(config.inactiveWindowOpacity);
+            if (!v->fullscreen && isTerminalView(v, config.terminal)) {
+                opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
+            }
+            if (v->fullscreen) {
+                opacity = 1.0f;
+            }
+
+            if (!popupsOnly && v->surfaceTree) {
+                WindowBufferVisitCtx visit{
+                    this, scaleX, scaleY, out,
+                    clipX, clipY, clipW, clipH,
+                    radiusPx, opacity, viewW, viewH, false};
+                wlr_scene_node_for_each_buffer(
+                    &v->surfaceTree->node,
+                    [](wlr_scene_buffer* sb, int, int, void* data) {
+                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                        if (!ss || isPopupSurfaceNode(ss)) return;
+                        ctx->renderer->drawSceneBuffer(
+                            sb, ctx->scaleX, ctx->scaleY, ctx->out,
+                            ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
+                            ctx->radiusPx, ctx->opacity, ctx->viewW, ctx->viewH);
+                    },
+                    &visit);
+
+                const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
+                drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
+                           isFocused ? activeCol : inactiveCol, viewW, viewH);
+            } else if (popupsOnly && v->surfaceTree) {
+                WindowBufferVisitCtx visit{
+                    this, scaleX, scaleY, out,
+                    0.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 1.0f, viewW, viewH, true};
+                wlr_scene_node_for_each_buffer(
+                    &v->surfaceTree->node,
+                    [](wlr_scene_buffer* sb, int, int, void* data) {
+                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                        if (!ss || !isPopupSurfaceNode(ss)) return;
+                        ctx->renderer->drawSceneBuffer(
+                            sb, ctx->scaleX, ctx->scaleY, ctx->out,
+                            0.0f, 0.0f, 0.0f, 0.0f,
+                            0.0f, 1.0f, ctx->viewW, ctx->viewH);
+                    },
+                    &visit);
+            }
+        };
+
+        std::vector<const ToplevelView*> ordered;
+        if (windowLayer) {
+            wlr_scene_node* child = nullptr;
+            wl_list_for_each(child, &windowLayer->children, link) {
+                auto* v = static_cast<const ToplevelView*>(child->data);
+                if (!v || !v->mapped || v->output != out->wl || v->workspace != out->activeWorkspace) continue;
+                ordered.push_back(v);
+            }
+        } else {
+            for (const auto& w : workspaces.windows()) {
+                if (!w->mapped || w->output != out->wl || w->workspace != out->activeWorkspace) continue;
+                ordered.push_back(w.get());
+            }
+        }
+        for (const ToplevelView* v : ordered) {
+            renderWindowPass(v, false);
+        }
+        for (const ToplevelView* v : ordered) {
+            renderWindowPass(v, true);
+        }
+
+        // 3. Top & Overlay LayerShell layers (bar, launcher, notifications, lockscreen)
+        drawTreeBuffers(topLayer, scaleX, scaleY, out, viewW, viewH);
+        drawTreeBuffers(overlayLayer, scaleX, scaleY, out, viewW, viewH);
+
+        // 4. Composite offscreen FBO texture -> output buffer FBO
+        glBindFramebuffer(GL_FRAMEBUFFER, outFbo);
+        glViewport(0, 0, bufW, bufH);
+        glDisable(GL_BLEND);
+
+        glUseProgram(m_blit.id);
+        glUniform2f(m_blit.uViewport, viewW, viewH);
+        glUniform4f(m_blit.uRect, 0.0f, 0.0f, viewW, viewH);
+        glUniform4f(m_blit.uSrcUv, 0.0f, 0.0f, 1.0f, 1.0f);
+        glUniform2f(m_blit.uClipOrigin, 0.0f, 0.0f);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, sceneTarget.tex);
+        glUniform1i(m_blit.uTex, 0);
+
+        glEnableVertexAttribArray(static_cast<GLuint>(m_blit.aPos));
+        glVertexAttribPointer(static_cast<GLuint>(m_blit.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisableVertexAttribArray(static_cast<GLuint>(m_blit.aPos));
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glUseProgram(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glFlush();
+    }
+
+    // Software cursors overlay if needed (e.g. screencopy or nested backend fallback)
+    if (wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, outBuf, nullptr)) {
+        wlr_output_add_software_cursors_to_render_pass(out->wl, pass, nullptr);
+        wlr_render_pass_submit(pass);
+    }
+
+    wlr_output_state_set_buffer(&outState, outBuf);
+    const bool committed = wlr_output_commit_state(out->wl, &outState);
+    wlr_buffer_unlock(outBuf);
+    wlr_output_state_finish(&outState);
+    return committed;
+}
+
+} // namespace lightwm::comp

@@ -15,6 +15,12 @@ void OutputPipeline::shutdown() {
     m_newOutputListener.detach();
     m_mgrApplyListener.detach();
     m_mgrTestListener.detach();
+    for (auto& out : m_outputs) {
+        if (out->swapchain) {
+            wlr_swapchain_destroy(out->swapchain);
+            out->swapchain = nullptr;
+        }
+    }
     m_outputs.clear();
     if (m_layout) {
         wlr_output_layout_destroy(m_layout);
@@ -32,7 +38,9 @@ bool OutputPipeline::init(
     const ThemePalette& palette,
     const QMap<QString, double>& desiredScales,
     RelayoutFn onRelayout,
-    OutputsChangedFn onOutputsChanged) {
+    OutputsChangedFn onOutputsChanged,
+    CustomRenderFn onCustomRender,
+    OutputDestroyFn onOutputDestroy) {
     m_display = display;
     m_allocator = allocator;
     m_renderer = renderer;
@@ -42,6 +50,8 @@ bool OutputPipeline::init(
     m_desiredScales = desiredScales;
     m_onRelayout = std::move(onRelayout);
     m_onOutputsChanged = std::move(onOutputsChanged);
+    m_onCustomRender = std::move(onCustomRender);
+    m_onOutputDestroy = std::move(onOutputDestroy);
 
     m_layout = wlr_output_layout_create(m_display);
     if (!m_layout) return false;
@@ -79,6 +89,7 @@ void OutputPipeline::setPalette(const ThemePalette& palette) {
             wlr_scene_rect_set_color(out->backdropRect, bg);
         }
     }
+    scheduleFrame();
 }
 
 void OutputPipeline::applyDesiredScales(const QMap<QString, double>& desiredScales) {
@@ -102,6 +113,7 @@ void OutputPipeline::applyDesiredScales(const QMap<QString, double>& desiredScal
     if (anyChanged) {
         publishOutputManagerConfig();
         if (m_onOutputsChanged) m_onOutputsChanged();
+        scheduleFrame();
     }
 }
 
@@ -174,6 +186,7 @@ void OutputPipeline::updateOutputGeometry(CompositorOutput* entry) {
         wlr_scene_rect_set_size(entry->backdropRect, box.width, box.height);
     }
     if (m_onRelayout) m_onRelayout(entry);
+    scheduleFrame(entry->wl);
 }
 
 void OutputPipeline::setUsableBox(wlr_output* output, const wlr_box& usable) {
@@ -191,11 +204,60 @@ wlr_box OutputPipeline::fullBox(wlr_output* output) const {
     return box;
 }
 
+void OutputPipeline::scheduleFrame(wlr_output* output) {
+    if (output) {
+        wlr_output_schedule_frame(output);
+        return;
+    }
+    for (const auto& out : m_outputs) {
+        if (out->wl && out->wl->enabled) {
+            wlr_output_schedule_frame(out->wl);
+        }
+    }
+}
+
 void OutputPipeline::onOutputFrame(CompositorOutput* entry) {
-    if (!entry || !entry->sceneOutput) return;
-    wlr_scene_output_commit(entry->sceneOutput, nullptr);
+    if (!entry || !entry->wl) return;
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
+
+    if (m_onCustomRender && m_onCustomRender(entry)) {
+        struct NotifyCtx {
+            wlr_output* out;
+            wlr_box fullBox;
+            timespec when;
+            int prefScale;
+        } ctx{
+            entry->wl,
+            entry->fullBox,
+            now,
+            std::max(1, static_cast<int>(std::ceil(entry->wl->scale > 0.0 ? entry->wl->scale : 1.0))),
+        };
+        wlr_scene_node_for_each_buffer(
+            &m_scene->tree.node,
+            [](wlr_scene_buffer* sb, int lx, int ly, void* data) {
+                auto* c = static_cast<NotifyCtx*>(data);
+                wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                if (!ss || !ss->surface) return;
+                const int w = sb->dst_width > 0 ? sb->dst_width : ss->surface->current.width;
+                const int h = sb->dst_height > 0 ? sb->dst_height : ss->surface->current.height;
+                const bool overlaps =
+                    lx < c->fullBox.x + c->fullBox.width &&
+                    lx + w > c->fullBox.x &&
+                    ly < c->fullBox.y + c->fullBox.height &&
+                    ly + h > c->fullBox.y;
+                if (!overlaps) return;
+                wlr_surface_send_enter(ss->surface, c->out);
+                wlr_fractional_scale_v1_notify_scale(ss->surface, c->out->scale > 0.0f ? c->out->scale : 1.0);
+                wlr_surface_set_preferred_buffer_scale(ss->surface, c->prefScale);
+                wlr_surface_send_frame_done(ss->surface, &c->when);
+            },
+            &ctx);
+        return;
+    }
+
+    if (!entry->sceneOutput) return;
+    wlr_scene_output_commit(entry->sceneOutput, nullptr);
     wlr_scene_output_send_frame_done(entry->sceneOutput, &now);
 }
 
@@ -214,6 +276,13 @@ void OutputPipeline::onOutputDestroy(CompositorOutput* entry) {
     entry->frameListener.detach();
     entry->requestStateListener.detach();
     entry->destroyListener.detach();
+    if (m_onOutputDestroy && entry->wl) {
+        m_onOutputDestroy(entry->wl);
+    }
+    if (entry->swapchain) {
+        wlr_swapchain_destroy(entry->swapchain);
+        entry->swapchain = nullptr;
+    }
     if (entry->backdropRect) {
         wlr_scene_node_destroy(&entry->backdropRect->node);
         entry->backdropRect = nullptr;

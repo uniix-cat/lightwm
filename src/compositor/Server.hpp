@@ -3,6 +3,7 @@
 #include "compositor/InputController.hpp"
 #include "compositor/LayerShell.hpp"
 #include "compositor/OutputPipeline.hpp"
+#include "compositor/ShaderRenderer.hpp"
 #include "compositor/WlrCompat.hpp"
 #include "compositor/WorkspaceManager.hpp"
 #include "core/Config.hpp"
@@ -82,6 +83,7 @@ private:
     LayerShellController m_layers;
     WorkspaceManager m_workspaces;
     InputController m_input;
+    ShaderRenderer m_shaderRenderer;
     std::unique_ptr<wm::IpcServer> m_ipc;
     std::unordered_map<int, wl_event_source*> m_ipcEventSources;
 

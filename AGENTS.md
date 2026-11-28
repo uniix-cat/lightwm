@@ -29,7 +29,7 @@
      - `protocols/wlr-screencopy-unstable-v1.xml`
      - `protocols/wlr-layer-shell-unstable-v1.xml` (также используется `lightwm-compositor` для `server-header`)
 2. **`src/core/` (`lightwm_core`, static lib)**
-   - `Config.hpp/.cpp` — структура `ConfigData` и `ShortcutEntry`, чтение/сохранение `~/.config/lightwm/config.json`.
+   - `Config.hpp/.cpp` — структура `ConfigData` (включая `activeWindowOpacity`, `inactiveWindowOpacity`, `terminalOpacity`) и `ShortcutEntry`, чтение/сохранение `~/.config/lightwm/config.json`.
    - `Theme.hpp/.cpp` — палитры (`pine`, `cream`), `QFileSystemWatcher` за `config.json`, свойства темы/обоев/блюра для QML (`Theme`).
    - `ToolkitTheme.hpp/.cpp` — автопоиск и применение тем GTK3/GTK4 (`settings.ini` + `gsettings`), Qt5/Qt6 (`qt6ct.conf`, `qt5ct.conf`, `kdeglobals`), иконок, курсоров и переменных окружения (`QT_QPA_PLATFORMTHEME`, `QT_STYLE_OVERRIDE`, `XCURSOR_THEME`, `XCURSOR_SIZE`) с пробросом в `dbus-update-activation-environment` и `systemctl --user`.
    - `IpcProtocol.hpp` — путь к Unix-сокету `$XDG_RUNTIME_DIR/lightwm-$WAYLAND_DISPLAY.sock`.
@@ -60,7 +60,7 @@
      - `LayerShell.hpp/.cpp` — `wlr-layer-shell-v1` (4 слоя сцены: `bg`/`bottom`/`top`/`overlay`), расчёт `usableBox` через `wlr_scene_layer_surface_v1_configure`, popup'ы и эксклюзивный фокус клавиатуры (лаунчер/локскрин).
      - `WorkspaceManager.hpp/.cpp` — модель окон (`ToplevelView`: tiled / floating / fullscreen + рамки сцены), воркспейсы `1..9`, фокус, move/resize + переиспользование `LayoutEngine.cpp`.
      - `InputController.hpp/.cpp` — `wlr_seat`, XKB-раскладки и шорткаты из `ConfigData`, курсор (`wlr_xcursor_manager`), `Super+LMB/RMB` move/resize, маршрутизация указателя между слоями, далее `libinput`-настройки и жесты тачпада.
-     - `ShaderRenderer.hpp/.cpp` + `shaders/*.frag` — (Этапы 3–4) собственный GLES-пайплайн с offscreen FBO (`sceneTex` -> многопроходный Kawase blur `blurredTex`) и кастомными `.frag`-шейдерами (SDF-скругления, прозрачность окон и терминалов, эффект «жидкого стекла» / UV-рефракция с hot reload).
+     - `ShaderRenderer.hpp/.cpp` + `shaders/*.vert|*.frag` (`quad.vert`, `surface.frag`, `border.frag`, `blit.frag`) — (Этап 3 ГОТОВ) собственный GLES2-пайплайн с offscreen FBO (`sceneTarget.tex`), поддержкой `GL_TEXTURE_2D` + `GL_TEXTURE_EXTERNAL_OES`, SDF-скруглениями окон и рамок, прозрачностью активных/неактивных окон и терминалов; (Этап 4) добавит пирамиду Kawase blur и кастомные `.frag` эффекты с hot reload.
 7. **`packaging/` и `.copr/`**
    - `lightwm-session`, `lightwm-init`, `.desktop`-файлы, udev-правило для тачпада, `PKGBUILD`, `packaging/lightwm.spec` и `.copr/Makefile` (метод `make_srpm` для COPR).
 
@@ -81,6 +81,8 @@
 - Сборка под Fedora COPR (`packaging/lightwm.spec` + `.copr/Makefile`).
 - **Этап 1 `lightwm-compositor` (`src/compositor/`)**: модульный каркас на `wlroots 0.20` (`WlrCompat.hpp`, `Server`, `OutputPipeline`, `InputController`, `xdg_shell` + `xdg_decoration_v1`), протестирован вложенно (`WLR_BACKENDS=wayland`) с запуском `kitty`, фокусом, XKB-вводом, `Super+LMB/RMB` move/resize и чистым завершением (`exit 0`).
 - **Этап 2 `lightwm-compositor` (`src/compositor/`)**: добавлены `WorkspaceManager` (Dwindle BSP через `LayoutEngine`, воркспейсы `1..9`, фокус H/J/K/L, floating/fullscreen, рамки), `LayerShell` (`wlr-layer-shell-v1`, расчёт `usableBox`, popup'ы, эксклюзивный фокус), `wlr_output_manager_v1` + `wlr_xdg_output_manager_v1` + `wlr_screencopy_manager_v1`, `IpcServer` на `wl_event_loop` (`FdWatchCallback`) и шорткаты; проверен вложенно с одновременным запуском `lightwm-shell`, `lightwm-settings`, 2×`kitty` и IPC-переключением воркспейсов (`exit 0`).
+- **Этап 3 `lightwm-compositor` (`src/compositor/`)**: добавлены `ShaderRenderer.hpp/.cpp` и шейдеры `src/compositor/shaders/{quad.vert,surface.frag,border.frag,blit.frag}`, настройки прозрачности `activeWindowOpacity` / `inactiveWindowOpacity` / `terminalOpacity` в `Config` и `SettingsWindow.qml`; переключён кадр `OutputPipeline` на offscreen FBO GLES2 рендер с `GL_TEXTURE_2D` + `GL_TEXTURE_EXTERNAL_OES`, SDF-скруглением окон и рамок, прозрачностью неактивных окон и терминалов и `wlr_output_add_software_cursors_to_render_pass`; проверено вложенно со скриншотом через `grim` (`lightwm-shell` + `kitty` + `lightwm-settings`, `exit 0`).
+- Обновлены `README.md` и добавлен русский `README.ru.md` (установлен в `%doc` в `packaging/lightwm.spec`).
 
 ---
 
@@ -89,7 +91,7 @@
 ### Этапы разработки `lightwm-compositor` (`wlroots 0.20`)
 - **Этап 1 — Минимальный каркас `wlroots 0.20` (ГОТОВО)**: `WlrCompat.hpp`, `Server`, базовые `OutputPipeline` и `InputController`, `xdg_shell`, запуск в окне `WLR_BACKENDS=wayland`, фон, открытие `kitty`, фокус/клавиатура/мышь.
 - **Этап 2 — Тайлинг, воркспейсы и `lightwm-shell` (ГОТОВО)**: перенос `LayoutEngine` + `IpcServer`, `WorkspaceManager`, `LayerShell` (`wlr-layer-shell-v1`), `wlr-output-manager-v1`, `wlr_screencopy_manager_v1`, воркспейсы `1..9`, запуск `lightwm-shell` и `lightwm-settings` внутри вложенного композитора.
-- **Этап 3 — Собственный GLES-рендер, скругления и прозрачность**: свой GLES FBO проход вместо штатного `wlr_scene`, SDF-скругления без артефактов, рамки, прозрачность неактивных/всех окон и терминалов.
+- **Этап 3 — Собственный GLES-рендер, скругления и прозрачность (ГОТОВО)**: свой GLES FBO проход вместо штатного `wlr_scene`, SDF-скругления без артефактов, сглаженные рамки, прозрачность активных/неактивных окон и терминалов.
 - **Этап 4 — Kawase Blur и кастомные `.frag` шейдеры («жидкое стекло»)**: пирамида FBO для blur, загрузка/hot-reload пользовательских `.frag` эффектов (UV-рефракция по SDF-градиенту + блик), настройки в `SettingsWindow.qml`.
 - **Этап 5 — Системная обвязка и переезд сессии**: `ext-session-lock-v1`, `wlr-screencopy-manager-v1`, XWayland, жесты тачпада, замена `river` на `lightwm-compositor` в `packaging/lightwm-session` и `lightwm.spec`, удаление `src/wm/`.
 
@@ -143,6 +145,7 @@
    - `wlr/render/color.h` и `wlr/types/wlr_scene.h` используют C99 синтаксис `[static N]` в параметрах (и `color.h` транзитивно подтягивается через `wlr_output.h`). Поэтому в `WlrCompat.hpp` `color.h` подключается первым с `#define static` / `#undef static` сразу после `<stdbool.h>/<stdint.h>/<sys/types.h>`, а `wlr_scene.h` оборачивается тем же паттерном.
    - `wlr_xdg_toplevel_decoration_v1_set_mode` и `wlr_xdg_toplevel_set_*` нельзя вызывать до `base->initialized` (первого коммита клиента), иначе срабатывает assert `surface->initialized` внутри `wlroots`.
    - При разрушении клиента (`wl_client_destroy`) Wayland удаляет ресурсы `wl_surface` и role-объектов (`xdg_toplevel`, `layer_surface_v1`, `xdg_popup`) в произвольном порядке. Поэтому любые `WlrListener` на `wlr_surface->events.*` (`map`/`unmap`/`commit`) обязаны также отцепляться в `surface->events.destroy`, иначе `destroy` роли обратится к уже освобождённому `wl_list`. Кроме того, `WlrListener::notify` копирует `callback` перед вызовом, чтобы `detach()` или удаление владельца изнутри коллбэка не портило захваченные переменные.
+   - В `ShaderRenderer`: DMA-BUF текстуры Wayland-клиентов часто приходят как `GL_TEXTURE_EXTERNAL_OES` (`wlr_gles2_texture_attribs.target`), а XRGB-буферы имеют `has_alpha == false` с мусором в альфа-канале — нужен отдельный OES-вариант `surface.frag` (`samplerExternalOES`) и `uForceOpaque` при `!attribs.has_alpha`. Также без `wlr_scene_output_commit` композитор должен сам вызывать `wlr_output_schedule_frame` на коммитах/ресайзах и отправлять `enter`/`fractional_scale`/`frame_done` видимым поверхностям. Шейдеры ищутся рядом с бинарём через `readlink("/proc/self/exe")` (так как в `lightwm-compositor` нет `QCoreApplication`), затем в `/usr/share/lightwm/shaders/`.
 9. **Мусор в старом `wm.log` / коде**:
    - В `WindowManager.cpp` и `wm.log` встречаются рудименты от первичной генерации (например, вызов `ag_unlocker` в старых логах запуска). Не ориентироваться на старые логи как на часть архитектуры.
 

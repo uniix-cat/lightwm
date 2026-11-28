@@ -16,6 +16,7 @@ struct CompositorOutput {
     wlr_output* wl = nullptr;
     wlr_scene_output* sceneOutput = nullptr;
     wlr_scene_rect* backdropRect = nullptr;
+    wlr_swapchain* swapchain = nullptr;
 
     wlr_box fullBox{};
     wlr_box usableBox{};
@@ -31,6 +32,8 @@ class OutputPipeline {
 public:
     using RelayoutFn = std::function<void(CompositorOutput*)>;
     using OutputsChangedFn = std::function<void()>;
+    using CustomRenderFn = std::function<bool(CompositorOutput*)>;
+    using OutputDestroyFn = std::function<void(wlr_output*)>;
 
     OutputPipeline() = default;
     ~OutputPipeline();
@@ -46,13 +49,16 @@ public:
         const ThemePalette& palette,
         const QMap<QString, double>& desiredScales,
         RelayoutFn onRelayout,
-        OutputsChangedFn onOutputsChanged);
+        OutputsChangedFn onOutputsChanged,
+        CustomRenderFn onCustomRender = {},
+        OutputDestroyFn onOutputDestroy = {});
 
     wlr_output_layout* layout() const { return m_layout; }
     void setPalette(const ThemePalette& palette);
     void applyDesiredScales(const QMap<QString, double>& desiredScales);
 
     void setUsableBox(wlr_output* output, const wlr_box& usable);
+    void scheduleFrame(wlr_output* output = nullptr);
     wlr_box fullBox(wlr_output* output) const;
 
     CompositorOutput* primaryOutput() const;
@@ -88,6 +94,8 @@ private:
     QMap<QString, double> m_desiredScales;
     RelayoutFn m_onRelayout;
     OutputsChangedFn m_onOutputsChanged;
+    CustomRenderFn m_onCustomRender;
+    OutputDestroyFn m_onOutputDestroy;
 
     WlrListener m_newOutputListener;
     WlrListener m_mgrApplyListener;

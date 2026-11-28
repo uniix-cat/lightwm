@@ -23,7 +23,8 @@ bool LayerShellController::init(
     OutputLookupFn ensureOutput,
     OutputBoxFn getFullBox,
     UsableAreaFn onUsableArea,
-    FocusFn onExclusiveFocus) {
+    FocusFn onExclusiveFocus,
+    FrameScheduleFn onScheduleFrame) {
     m_bgLayer = bgLayer;
     m_bottomLayer = bottomLayer;
     m_topLayer = topLayer;
@@ -32,6 +33,7 @@ bool LayerShellController::init(
     m_getFullBox = std::move(getFullBox);
     m_onUsableArea = std::move(onUsableArea);
     m_onExclusiveFocus = std::move(onExclusiveFocus);
+    m_onScheduleFrame = std::move(onScheduleFrame);
 
     m_shell = wlr_layer_shell_v1_create(display, 4);
     if (!m_shell) return false;
@@ -95,6 +97,9 @@ void LayerShellController::onNewLayerSurface(wlr_layer_surface_v1* surface) {
         }
         if (raw->mapped && m_onExclusiveFocus) {
             m_onExclusiveFocus(activeExclusiveSurface());
+        }
+        if (m_onScheduleFrame) {
+            m_onScheduleFrame(raw->wl->output);
         }
     });
 
@@ -202,6 +207,9 @@ void LayerShellController::arrangeOutput(wlr_output* output) {
 
     if (m_onUsableArea) {
         m_onUsableArea(output, usableBox);
+    }
+    if (m_onScheduleFrame) {
+        m_onScheduleFrame(output);
     }
 }
 

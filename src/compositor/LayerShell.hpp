@@ -37,6 +37,7 @@ public:
     using OutputBoxFn = std::function<wlr_box(wlr_output*)>;
     using UsableAreaFn = std::function<void(wlr_output*, const wlr_box& usable)>;
     using FocusFn = std::function<void(wlr_surface* exclusiveSurface)>;
+    using FrameScheduleFn = std::function<void(wlr_output*)>;
 
     LayerShellController() = default;
     ~LayerShellController();
@@ -50,7 +51,8 @@ public:
         OutputLookupFn ensureOutput,
         OutputBoxFn getFullBox,
         UsableAreaFn onUsableArea,
-        FocusFn onExclusiveFocus);
+        FocusFn onExclusiveFocus,
+        FrameScheduleFn onScheduleFrame = {});
 
     void shutdown();
     void arrangeOutput(wlr_output* output);
@@ -80,6 +82,7 @@ private:
     OutputBoxFn m_getFullBox;
     UsableAreaFn m_onUsableArea;
     FocusFn m_onExclusiveFocus;
+    FrameScheduleFn m_onScheduleFrame;
 
     WlrListener m_newSurfaceListener;
     std::vector<std::unique_ptr<LayerSurfaceItem>> m_surfaces;

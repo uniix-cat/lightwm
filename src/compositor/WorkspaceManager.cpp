@@ -50,7 +50,17 @@ void WorkspaceManager::applyConfig(const ConfigData& config, const ThemePalette&
     }
     relayoutAll();
     updateBorderColors();
+    if (m_outputs) m_outputs->scheduleFrame();
     if (m_onStateChanged) m_onStateChanged();
+}
+
+void WorkspaceManager::setSceneBordersEnabled(bool enabled) {
+    m_sceneBordersEnabled = enabled;
+    for (auto& w : m_windows) {
+        if (CompositorOutput* out = m_outputs ? m_outputs->findByWlr(w->output) : nullptr) {
+            applyGeometryAndBorders(w.get(), activeRectFor(w.get(), out));
+        }
+    }
 }
 
 void WorkspaceManager::addToplevel(
@@ -99,6 +109,7 @@ void WorkspaceManager::addToplevel(
             CompositorOutput* out = m_outputs->findByWlr(raw->output);
             if (out) {
                 applyGeometryAndBorders(raw, activeRectFor(raw, out));
+                m_outputs->scheduleFrame(out->wl);
             }
         }
     });
@@ -245,7 +256,7 @@ void WorkspaceManager::applyGeometryAndBorders(ToplevelView* view, const wm::Rec
     const wlr_box geo = view->xdgToplevel->base->geometry;
     const int contentW = (geo.width > 0) ? geo.width : rect.width;
     const int contentH = (geo.height > 0) ? geo.height : rect.height;
-    const int bw = view->fullscreen ? 0 : std::max(0, m_config.borderWidth);
+    const int bw = (view->fullscreen || !m_sceneBordersEnabled) ? 0 : std::max(0, m_config.borderWidth);
 
     if (bw <= 0 || contentW <= 0 || contentH <= 0) {
         for (int i = 0; i < 4; ++i) {
@@ -348,6 +359,7 @@ void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
         wlr_scene_node_raise_to_top(&m_focused->rootTree->node);
     }
     updateBorderColors();
+    if (m_outputs) m_outputs->scheduleFrame(out->wl);
 }
 
 void WorkspaceManager::relayoutAll() {
@@ -401,6 +413,7 @@ void WorkspaceManager::focusToplevel(ToplevelView* view, wlr_seat* seat, bool su
                 seat, view->xdgToplevel->base->surface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
         }
     }
+    if (m_outputs) m_outputs->scheduleFrame(view->output);
     if (m_onStateChanged) m_onStateChanged();
 }
 
@@ -596,6 +609,7 @@ void WorkspaceManager::updateInteractiveOp(double cursorX, double cursorY) {
         m_opView->floatRect.x = m_grabRect.x + dx;
         m_opView->floatRect.y = m_grabRect.y + dy;
         applyGeometryAndBorders(m_opView, m_opView->floatRect);
+        if (m_outputs) m_outputs->scheduleFrame(m_opView->output);
         return;
     }
     if (m_interactiveOp == InteractiveOp::Resize) {
@@ -607,6 +621,7 @@ void WorkspaceManager::updateInteractiveOp(double cursorX, double cursorY) {
             wlr_xdg_toplevel_set_size(m_opView->xdgToplevel, r.width, r.height);
         }
         applyGeometryAndBorders(m_opView, r);
+        if (m_outputs) m_outputs->scheduleFrame(m_opView->output);
     }
 }
 

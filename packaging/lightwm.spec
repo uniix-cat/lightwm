@@ -14,6 +14,8 @@ BuildRequires:  layer-shell-qt-devel
 BuildRequires:  libinput-devel
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  pam-devel
+BuildRequires:  pkgconfig(egl)
+BuildRequires:  pkgconfig(glesv2)
 BuildRequires:  pkgconfig(pixman-1)
 BuildRequires:  pkgconfig(wlroots-0.20)
 BuildRequires:  pulseaudio-libs-devel
@@ -54,13 +56,14 @@ fractional scaling via wlr-output-management, and a Qt Quick settings app.
 
 %files
 %license LICENSE
-%doc README.md
+%doc README.md README.ru.md
 %{_bindir}/lightwm-wm
 %{_bindir}/lightwm-compositor
 %{_bindir}/lightwm-shell
 %{_bindir}/lightwm-settings
 %{_bindir}/lightwm-session
 %{_bindir}/lightwm-init
+%{_datadir}/lightwm
 %{_datadir}/wayland-sessions/lightwm.desktop
 %{_datadir}/applications/lightwm-settings.desktop
 %{_prefix}/lib/udev/rules.d/71-lightwm-touchpad.rules

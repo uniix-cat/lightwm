@@ -171,6 +171,33 @@ ApplicationWindow {
                             }
                         }
 
+                        RowLayout {
+                            spacing: 12
+                            Text { text: "Active Opacity: " + Math.round(Settings.activeWindowOpacity * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 0.30; to: 1.00; stepSize: 0.02; value: Settings.activeWindowOpacity
+                                onMoved: Settings.activeWindowOpacity = Math.round(value * 50) / 50
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            Text { text: "Inactive Opacity: " + Math.round(Settings.inactiveWindowOpacity * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 0.30; to: 1.00; stepSize: 0.02; value: Settings.inactiveWindowOpacity
+                                onMoved: Settings.inactiveWindowOpacity = Math.round(value * 50) / 50
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            Text { text: "Terminal Opacity: " + Math.round(Settings.terminalOpacity * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 0.30; to: 1.00; stepSize: 0.02; value: Settings.terminalOpacity
+                                onMoved: Settings.terminalOpacity = Math.round(value * 50) / 50
+                            }
+                        }
+
                         Text {
                             text: "Frosted Glass (Gaussian Blur)"
                             font.family: Theme.fontFamily

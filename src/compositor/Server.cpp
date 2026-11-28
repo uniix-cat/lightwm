@@ -55,6 +55,7 @@ Server::~Server() {
         m_layers.shutdown();
         m_input.shutdown();
         m_outputs.shutdown();
+        m_shaderRenderer.shutdown();
         if (m_scene) {
             wlr_scene_node_destroy(&m_scene->tree.node);
             m_scene = nullptr;
@@ -115,14 +116,23 @@ bool Server::init(const std::string& startupCmd) {
     m_topLayer = wlr_scene_tree_create(&m_scene->tree);
     m_overlayLayer = wlr_scene_tree_create(&m_scene->tree);
 
+    const bool customRendererReady = m_shaderRenderer.init(m_renderer);
+
     const bool okOut = m_outputs.init(
         m_display, m_backend, m_allocator, m_renderer, m_scene, m_bgLayer,
         m_palette, m_config.outputScales,
         [this](CompositorOutput* out) { m_workspaces.relayoutOutput(out); },
-        [this]() { broadcastIpcState(); });
+        [this]() { broadcastIpcState(); },
+        [this](CompositorOutput* out) -> bool {
+            return m_shaderRenderer.renderOutput(
+                out, m_bgLayer, m_bottomLayer, m_windowLayer, m_topLayer, m_overlayLayer,
+                m_workspaces, m_config, m_palette);
+        },
+        [this](wlr_output* wlOut) { m_shaderRenderer.releaseOutput(wlOut); });
     if (!okOut) return false;
 
     m_workspaces.init(m_windowLayer, &m_outputs, m_config, m_palette, [this]() { broadcastIpcState(); });
+    m_workspaces.setSceneBordersEnabled(!customRendererReady);
 
     const bool okLayer = m_layers.init(
         m_display, m_bgLayer, m_bottomLayer, m_topLayer, m_overlayLayer,
@@ -133,7 +143,8 @@ bool Server::init(const std::string& startupCmd) {
         },
         [this](wlr_output* out) { return m_outputs.fullBox(out); },
         [this](wlr_output* out, const wlr_box& usable) { m_outputs.setUsableBox(out, usable); },
-        [this](wlr_surface* exclusive) { m_input.setExclusiveLayerSurface(exclusive); });
+        [this](wlr_surface* exclusive) { m_input.setExclusiveLayerSurface(exclusive); },
+        [this](wlr_output* out) { m_outputs.scheduleFrame(out); });
     if (!okLayer) return false;
 
     if (!m_input.init(this, m_display, m_backend, m_outputs.layout(), m_config)) {
@@ -343,10 +354,11 @@ void Server::onNewPopup(wlr_xdg_popup* popup) {
         .xdgPopup = popup,
         .sceneTree = popupTree,
     };
-    pv->commitListener.attach(&popup->base->surface->events.commit, [pv](void*) {
+    pv->commitListener.attach(&popup->base->surface->events.commit, [this, pv](void*) {
         if (pv->xdgPopup->base->initial_commit) {
             wlr_xdg_surface_schedule_configure(pv->xdgPopup->base);
         }
+        m_outputs.scheduleFrame();
     });
     pv->surfaceDestroyListener.attach(&popup->base->surface->events.destroy, [pv](void*) {
         pv->commitListener.detach();

@@ -1,6 +1,8 @@
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.20)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
+pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
+pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 
 set(LAYER_SHELL_XML "${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml")
 set(LAYER_SHELL_SERVER_HDR "${CMAKE_CURRENT_BINARY_DIR}/wlr-layer-shell-unstable-v1-protocol.h")
@@ -22,6 +24,8 @@ add_executable(lightwm-compositor
     WorkspaceManager.cpp
     InputController.hpp
     InputController.cpp
+    ShaderRenderer.hpp
+    ShaderRenderer.cpp
     Server.hpp
     Server.cpp
     ../wm/LayoutEngine.cpp
@@ -38,6 +42,15 @@ target_link_libraries(lightwm-compositor PRIVATE
     PkgConfig::WAYLAND_SERVER
     PkgConfig::PIXMAN
     PkgConfig::XKBCOMMON
+    PkgConfig::GLESV2
+    PkgConfig::EGL
+)
+
+add_custom_command(TARGET lightwm-compositor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders"
 )
 
 install(TARGETS lightwm-compositor DESTINATION bin)
+install(DIRECTORY shaders DESTINATION share/lightwm)

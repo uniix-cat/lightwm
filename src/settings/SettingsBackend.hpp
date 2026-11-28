@@ -30,6 +30,9 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(bool blurEnabled READ blurEnabled WRITE setBlurEnabled NOTIFY changed)
     Q_PROPERTY(int blurStrength READ blurStrength WRITE setBlurStrength NOTIFY changed)
     Q_PROPERTY(double glassOpacity READ glassOpacity WRITE setGlassOpacity NOTIFY changed)
+    Q_PROPERTY(double activeWindowOpacity READ activeWindowOpacity WRITE setActiveWindowOpacity NOTIFY changed)
+    Q_PROPERTY(double inactiveWindowOpacity READ inactiveWindowOpacity WRITE setInactiveWindowOpacity NOTIFY changed)
+    Q_PROPERTY(double terminalOpacity READ terminalOpacity WRITE setTerminalOpacity NOTIFY changed)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QString colorScheme READ colorScheme WRITE setColorScheme NOTIFY changed)
     Q_PROPERTY(QString gtkTheme READ gtkTheme WRITE setGtkTheme NOTIFY changed)
@@ -100,6 +103,15 @@ public:
 
     double glassOpacity() const { return m_cfg.glassOpacity; }
     void setGlassOpacity(double v) { m_cfg.glassOpacity = qBound(0.15, v, 0.95); applyAndSave(); }
+
+    double activeWindowOpacity() const { return m_cfg.activeWindowOpacity; }
+    void setActiveWindowOpacity(double v) { m_cfg.activeWindowOpacity = qBound(0.20, v, 1.0); applyAndSave(); }
+
+    double inactiveWindowOpacity() const { return m_cfg.inactiveWindowOpacity; }
+    void setInactiveWindowOpacity(double v) { m_cfg.inactiveWindowOpacity = qBound(0.20, v, 1.0); applyAndSave(); }
+
+    double terminalOpacity() const { return m_cfg.terminalOpacity; }
+    void setTerminalOpacity(double v) { m_cfg.terminalOpacity = qBound(0.20, v, 1.0); applyAndSave(); }
 
     QVariantList shortcuts() const;
     Q_INVOKABLE void updateShortcut(int index, const QString& mods, const QString& key);

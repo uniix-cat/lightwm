@@ -73,6 +73,11 @@ public:
 
     void shutdown();
     void applyConfig(const ConfigData& config, const ThemePalette& palette);
+    void setSceneBordersEnabled(bool enabled);
+
+    const std::vector<std::unique_ptr<ToplevelView>>& windows() const { return m_windows; }
+    ToplevelView* focused() const { return m_focused; }
+    wm::Rect viewRect(const ToplevelView* view, const CompositorOutput* out) const { return activeRectFor(view, out); }
 
     void addToplevel(wlr_xdg_toplevel* toplevel, wlr_seat* seat, double cursorX, double cursorY);
     ToplevelView* toplevelAt(double lx, double ly, wlr_surface** outSurface, double* outSx, double* outSy) const;
@@ -112,6 +117,7 @@ private:
     StateChangedFn m_onStateChanged;
 
     uint64_t m_nextId = 1;
+    bool m_sceneBordersEnabled = true;
     std::vector<std::unique_ptr<ToplevelView>> m_windows;
     ToplevelView* m_focused = nullptr;
 
