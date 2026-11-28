@@ -28,7 +28,7 @@ struct ConfigData {
     QString wallpaperMode = QStringLiteral("fill"); // "fill", "fit", "stretch", "center"
     bool blurEnabled = true;
     int blurStrength = 48;     // 0..64 (MultiEffect.blurMax)
-    double glassOpacity = 0.72; // 0.35..0.95
+    double glassOpacity = 0.50; // 0.15..0.95
 
     // Workspaces & tiling
     int workspaceCount = 9;

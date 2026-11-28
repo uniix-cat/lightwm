@@ -164,7 +164,7 @@ ApplicationWindow {
 
                         RowLayout {
                             spacing: 12
-                            Text { text: "Corner Radius: " + Settings.cornerRadius + "px"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Text { text: "Shell Corner Radius: " + Settings.cornerRadius + "px"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
                             Slider {
                                 from: 0; to: 20; stepSize: 1; value: Settings.cornerRadius
                                 onMoved: Settings.cornerRadius = Math.round(value)
@@ -201,7 +201,7 @@ ApplicationWindow {
                             enabled: Settings.blurEnabled
                             Text { text: "Glass Opacity: " + Math.round(Settings.glassOpacity * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
                             Slider {
-                                from: 0.35; to: 0.95; stepSize: 0.05; value: Settings.glassOpacity
+                                from: 0.15; to: 0.90; stepSize: 0.05; value: Settings.glassOpacity
                                 onMoved: Settings.glassOpacity = Math.round(value * 20) / 20
                             }
                         }

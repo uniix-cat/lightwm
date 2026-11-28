@@ -99,7 +99,7 @@ public:
     void setBlurStrength(int v) { m_cfg.blurStrength = qBound(0, v, 64); applyAndSave(); }
 
     double glassOpacity() const { return m_cfg.glassOpacity; }
-    void setGlassOpacity(double v) { m_cfg.glassOpacity = qBound(0.35, v, 0.95); applyAndSave(); }
+    void setGlassOpacity(double v) { m_cfg.glassOpacity = qBound(0.15, v, 0.95); applyAndSave(); }
 
     QVariantList shortcuts() const;
     Q_INVOKABLE void updateShortcut(int index, const QString& mods, const QString& key);

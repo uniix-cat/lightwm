@@ -1364,64 +1364,9 @@ void WindowManager::onRenderStart() {
                     win->fullscreen ? 0 : m_config.borderWidth,
                     bc.r, bc.g, bc.b, bc.a);
 
-                // Rounded corner overlays above the window & borders
-                const int S = m_corners.patchSize();
-                const int bw = m_corners.borderWidth();
-                const int w = win->currentW;
-                const int h = win->currentH;
-                const bool showCorners = m_corners.isReady() && !win->fullscreen &&
-                                         !win->animActive && !win->closingAnim && !win->pendingClose &&
-                                         w >= 2 * S && h >= 2 * S;
-                if (showCorners) {
-                    const int offsets[4][2] = {
-                        {-bw, -bw},
-                        {w + bw - S, -bw},
-                        {-bw, h + bw - S},
-                        {w + bw - S, h + bw - S},
-                    };
-                    const uint32_t scale120 = win->cornerScale120 ? win->cornerScale120 : 120u;
-                    const int P = m_corners.pixelSize(scale120);
-                    const bool needsCommit = !win->cornerMapped ||
-                                             win->cornerActive != isFocused ||
-                                             win->cornerVersion != m_corners.version() ||
-                                             win->cornerLastScale120 != scale120;
-
-                    for (int i = 0; i < 4; ++i) {
-                        if (!win->cornerSurf[i]) {
-                            win->cornerSurf[i] = m_corners.createClickThroughSurface();
-                            if (win->cornerSurf[i]) {
-                                win->cornerDec[i] = river_window_v1_get_decoration_above(
-                                    win->wl, win->cornerSurf[i]);
-                                if (m_viewporter) {
-                                    win->cornerViewport[i] = wp_viewporter_get_viewport(
-                                        m_viewporter, win->cornerSurf[i]);
-                                }
-                                if (i == 0 && m_fractionalScaleMgr) {
-                                    win->cornerFracScale = wp_fractional_scale_manager_v1_get_fractional_scale(
-                                        m_fractionalScaleMgr, win->cornerSurf[0]);
-                                    wp_fractional_scale_v1_add_listener(
-                                        win->cornerFracScale, &kCornerScaleListener, win.get());
-                                }
-                            }
-                        }
-                        if (!win->cornerDec[i] || !win->cornerSurf[i]) continue;
-
-                        river_decoration_v1_set_offset(win->cornerDec[i], offsets[i][0], offsets[i][1]);
-                        if (needsCommit) {
-                            if (win->cornerViewport[i]) {
-                                wp_viewport_set_destination(win->cornerViewport[i], S, S);
-                            }
-                            wl_surface_attach(win->cornerSurf[i], m_corners.buffer(isFocused, i, scale120), 0, 0);
-                            wl_surface_damage_buffer(win->cornerSurf[i], 0, 0, P, P);
-                            river_decoration_v1_sync_next_commit(win->cornerDec[i]);
-                            wl_surface_commit(win->cornerSurf[i]);
-                        }
-                    }
-                    win->cornerMapped = true;
-                    win->cornerActive = isFocused;
-                    win->cornerVersion = m_corners.version();
-                    win->cornerLastScale120 = scale120;
-                } else if (win->cornerMapped) {
+                // Clean up any legacy corner overlays (River 0.5 lacks rounded window clipping,
+                // and opaque corner caps produce black artifacts over wallpapers/windows).
+                if (win->cornerMapped) {
                     for (int i = 0; i < 4; ++i) {
                         if (win->cornerDec[i] && win->cornerSurf[i]) {
                             if (win->cornerViewport[i]) {

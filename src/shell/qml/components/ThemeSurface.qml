@@ -11,7 +11,7 @@ Rectangle {
     property real screenHeight: 1080
     property bool useWallpaperBackdrop: false
 
-    readonly property bool hasLiveBackdrop: backdropScreenName.length > 0 && Backdrop.hasFrame(backdropScreenName)
+    readonly property bool hasLiveBackdrop: Backdrop.revision >= 0 && backdropScreenName.length > 0 && Backdrop.hasFrame(backdropScreenName)
     readonly property bool blurActive: glass && Theme.blurEnabled && Theme.blurStrength > 0
                                        && (hasLiveBackdrop || useWallpaperBackdrop)
     readonly property color baseColor: elevated ? Theme.surfaceElevated : Theme.surface
@@ -26,21 +26,26 @@ Rectangle {
 
     Rectangle {
         id: maskRect
-        z: -3
         anchors.fill: parent
         radius: root.radius
         color: "white"
+        visible: root.blurActive
+    }
+
+    ShaderEffectSource {
+        id: maskSourceItem
+        anchors.fill: parent
+        sourceItem: maskRect
+        hideSource: true
+        live: true
         visible: false
-        layer.enabled: true
     }
 
     Item {
         id: backdropLayer
-        z: -3
         anchors.fill: parent
         clip: true
-        visible: false
-        layer.enabled: true
+        visible: root.blurActive
 
         // Live captured desktop frame behind floating overlays
         Image {
@@ -54,6 +59,7 @@ Rectangle {
                 : ""
             fillMode: Image.Stretch
             smooth: true
+            asynchronous: false
             cache: false
         }
 
@@ -80,7 +86,7 @@ Rectangle {
                 anchors.fill: parent
                 visible: Theme.wallpaperPath.length > 0
                 source: Theme.wallpaperPath.length > 0 ? ("file://" + Theme.wallpaperPath) : ""
-                asynchronous: true
+                asynchronous: false
                 smooth: true
                 fillMode: Theme.wallpaperMode === "fit" ? Image.PreserveAspectFit
                         : Theme.wallpaperMode === "stretch" ? Image.Stretch
@@ -90,21 +96,30 @@ Rectangle {
         }
     }
 
+    ShaderEffectSource {
+        id: backdropSourceItem
+        anchors.fill: parent
+        sourceItem: backdropLayer
+        hideSource: true
+        live: true
+        visible: false
+    }
+
     MultiEffect {
         id: blurEffect
         z: -2
         anchors.fill: parent
         visible: root.blurActive
-        source: backdropLayer
+        source: backdropSourceItem
         autoPaddingEnabled: false
         blurEnabled: true
         blur: 1.0
         blurMax: Theme.blurStrength
-        blurMultiplier: 1.45
-        saturation: Theme.isDark ? 0.16 : 0.08
-        brightness: Theme.isDark ? -0.05 : 0.03
+        blurMultiplier: 1.8
+        saturation: Theme.isDark ? 0.28 : 0.16
+        brightness: Theme.isDark ? -0.04 : 0.03
         maskEnabled: true
-        maskSource: maskRect
+        maskSource: maskSourceItem
     }
 
     // Translucent frosted glass tint + specular inner edge
@@ -115,6 +130,6 @@ Rectangle {
         radius: root.radius
         color: root.effectiveFill
         border.width: 1
-        border.color: Theme.isDark ? "#24FFFFFF" : "#66FFFFFF"
+        border.color: Theme.isDark ? "#28FFFFFF" : "#66FFFFFF"
     }
 }

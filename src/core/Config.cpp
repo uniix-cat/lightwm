@@ -64,7 +64,7 @@ ConfigData ConfigStore::load() {
     cfg.wallpaperMode = root.value(QStringLiteral("wallpaperMode")).toString(cfg.wallpaperMode);
     cfg.blurEnabled = root.value(QStringLiteral("blurEnabled")).toBool(cfg.blurEnabled);
     cfg.blurStrength = qBound(0, root.value(QStringLiteral("blurStrength")).toInt(cfg.blurStrength), 64);
-    cfg.glassOpacity = qBound(0.35, root.value(QStringLiteral("glassOpacity")).toDouble(cfg.glassOpacity), 0.95);
+    cfg.glassOpacity = qBound(0.15, root.value(QStringLiteral("glassOpacity")).toDouble(cfg.glassOpacity), 0.95);
 
     cfg.workspaceCount = qBound(1, root.value(QStringLiteral("workspaceCount")).toInt(cfg.workspaceCount), 12);
     cfg.dwindleSplitRatio = qBound(0.2, root.value(QStringLiteral("dwindleSplitRatio")).toDouble(cfg.dwindleSplitRatio), 0.8);

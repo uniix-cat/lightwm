@@ -123,7 +123,7 @@ private:
     QString m_wallpaperMode = QStringLiteral("fill");
     bool m_blurEnabled = true;
     int m_blurStrength = 48;
-    double m_glassOpacity = 0.72;
+    double m_glassOpacity = 0.50;
 };
 
 } // namespace lightwm
