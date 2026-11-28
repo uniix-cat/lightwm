@@ -21,6 +21,7 @@ Originally everything sat on top of River so nobody had to build a compositor fr
 - **Compositor & Tiling (`lightwm-compositor`)**:
   - Hyprland-style Dwindle BSP tiling, floating mode (`Super+V`), fullscreen (`Super+F`), directional focus (`Super+H/J/K/L`), mouse move/resize (`Super + LMB/RMB`), workspaces `1..9`.
   - Smooth workspace transitions: 1:1 interactive 3-finger touchpad swipe switching with elastic edge resistance plus cubic-eased slide animation on hotkeys and IPC switches.
+  - Window open & close animations along a cubic Bezier curve (defaults to `ease-in`: slow start, fast snap at the end, tweakable duration and presets in settings or `x1,y1,x2,y2` in `config.json`, keeping a GL snapshot of closed windows so the animation never turns into a black box).
   - Real GLES2 shaders: SDF rounded corners/borders, separate opacity sliders for active windows, inactive windows and terminals (`kitty`, `foot`, `alacritty`, `xterm` and friends), Dual Kawase behind-window blur and live hot-reloaded `.frag` presets (`liquid_glass`, `frosted` or user shaders in `~/.config/lightwm/shaders/`).
   - Lazy XWayland support so legacy X11 windows tile, blur and round nicely alongside Wayland apps.
 - **Shell (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:

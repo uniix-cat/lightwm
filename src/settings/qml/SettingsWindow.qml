@@ -260,6 +260,43 @@ ApplicationWindow {
                         }
 
                         Text {
+                            text: "Window Animations"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 15
+                            font.bold: true
+                            color: Theme.textPrimary
+                            Layout.topMargin: 4
+                        }
+
+                        CheckBox {
+                            text: "Animate Window Open & Close"
+                            checked: Settings.windowAnimationsEnabled
+                            onToggled: Settings.windowAnimationsEnabled = checked
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            enabled: Settings.windowAnimationsEnabled
+                            Text { text: "Duration: " + Settings.windowAnimDurationMs + " ms"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 80; to: 600; stepSize: 10; value: Settings.windowAnimDurationMs
+                                onMoved: Settings.windowAnimDurationMs = Math.round(value / 10) * 10
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            enabled: Settings.windowAnimationsEnabled
+                            Text { text: "Animation Curve:"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            ComboBox {
+                                Layout.preferredWidth: 200
+                                model: Settings.availableAnimCurves
+                                currentIndex: Math.max(0, model.indexOf(Settings.windowAnimCurve))
+                                onActivated: Settings.windowAnimCurve = currentText
+                            }
+                        }
+
+                        Text {
                             text: "Frosted Glass (Gaussian Blur)"
                             font.family: Theme.fontFamily
                             font.pixelSize: 15

@@ -186,6 +186,9 @@ struct WindowBufferVisitCtx {
     float scaleY = 1.0f;
     float offsetX = 0.0f;
     float offsetY = 0.0f;
+    float animScale = 1.0f;
+    float originX = 0.0f;
+    float originY = 0.0f;
     const CompositorOutput* out = nullptr;
     float clipX = 0.0f;
     float clipY = 0.0f;
@@ -269,6 +272,10 @@ void ShaderRenderer::shutdown() {
                 (void)out;
                 destroyOutputFbo(fbo);
             }
+            for (auto& [id, snap] : m_windowSnapshots) {
+                (void)id;
+                destroyOutputFbo(snap);
+            }
             destroyProgram(m_surface2d);
             destroyProgram(m_surfaceOes);
             destroyProgram(m_border);
@@ -280,6 +287,7 @@ void ShaderRenderer::shutdown() {
         }
     }
     m_outputFbos.clear();
+    m_windowSnapshots.clear();
     m_ready = false;
     m_renderer = nullptr;
     m_wlrEgl = nullptr;
@@ -460,12 +468,84 @@ void ShaderRenderer::destroyOutputFbo(OutputFbo& target) {
     target = {};
 }
 
+void ShaderRenderer::drawSurfaceQuad(
+    const GlProgram& prog,
+    GLenum texTarget,
+    GLuint texId,
+    GLint filter,
+    const float dstRect[4],
+    const float uvRect[4],
+    float clipX,
+    float clipY,
+    float clipW,
+    float clipH,
+    float radiusPx,
+    float opacity,
+    bool forceOpaque,
+    bool hasBackdrop,
+    GLuint blurTex,
+    GLuint sceneTex,
+    float timeSec,
+    const ConfigData& config,
+    float viewW,
+    float viewH) {
+    glUseProgram(prog.id);
+    glUniform2f(prog.uViewport, viewW, viewH);
+    glUniform4f(prog.uRect, dstRect[0], dstRect[1], dstRect[2], dstRect[3]);
+    glUniform4f(prog.uSrcUv, uvRect[0], uvRect[1], uvRect[2], uvRect[3]);
+    glUniform2f(prog.uClipOrigin, clipX, clipY);
+    glUniform2f(prog.uClipSize, clipW, clipH);
+    glUniform1f(prog.uRadius, radiusPx);
+    glUniform1f(prog.uOpacity, std::clamp(opacity, 0.0f, 1.0f));
+    glUniform1f(prog.uForceOpaque, forceOpaque ? 1.0f : 0.0f);
+    if (prog.uTime >= 0) glUniform1f(prog.uTime, timeSec);
+    if (prog.uEffectStrength >= 0) glUniform1f(prog.uEffectStrength, static_cast<float>(config.liquidGlassStrength));
+    if (prog.uWindowBlurEnabled >= 0) {
+        glUniform1f(prog.uWindowBlurEnabled, (hasBackdrop && config.windowBlurEnabled && blurTex != 0) ? 1.0f : 0.0f);
+    }
+    if (prog.uHasBackdrop >= 0) {
+        glUniform1f(prog.uHasBackdrop, (hasBackdrop && sceneTex != 0) ? 1.0f : 0.0f);
+    }
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(texTarget, texId);
+    glTexParameteri(texTarget, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(texTarget, GL_TEXTURE_MAG_FILTER, filter);
+    glUniform1i(prog.uTex, 0);
+
+    if (prog.uBlurTex >= 0) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, blurTex ? blurTex : sceneTex);
+        glUniform1i(prog.uBlurTex, 1);
+    }
+    if (prog.uSceneTex >= 0) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, sceneTex ? sceneTex : blurTex);
+        glUniform1i(prog.uSceneTex, 2);
+    }
+
+    glEnableVertexAttribArray(static_cast<GLuint>(prog.aPos));
+    glVertexAttribPointer(static_cast<GLuint>(prog.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(prog.aPos));
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(texTarget, 0);
+}
+
 void ShaderRenderer::drawSceneBuffer(
     wlr_scene_buffer* sceneBuf,
     float scaleX,
     float scaleY,
     float offsetX,
     float offsetY,
+    float animScale,
+    float originX,
+    float originY,
     const CompositorOutput* out,
     float clipX,
     float clipY,
@@ -502,61 +582,26 @@ void ShaderRenderer::drawSceneBuffer(
     const int logicalH = (sceneBuf->dst_height > 0) ? sceneBuf->dst_height : sceneSurf->surface->current.height;
     if (logicalW <= 0 || logicalH <= 0) return;
 
-    const float dstX = static_cast<float>(lx - out->fullBox.x) * scaleX + offsetX;
-    const float dstY = static_cast<float>(ly - out->fullBox.y) * scaleY + offsetY;
-    const float dstW = static_cast<float>(logicalW) * scaleX;
-    const float dstH = static_cast<float>(logicalH) * scaleY;
+    float dstX = static_cast<float>(lx - out->fullBox.x) * scaleX + offsetX;
+    float dstY = static_cast<float>(ly - out->fullBox.y) * scaleY + offsetY;
+    float dstW = static_cast<float>(logicalW) * scaleX;
+    float dstH = static_cast<float>(logicalH) * scaleY;
+    if (animScale != 1.0f) {
+        dstX = originX + (dstX - originX) * animScale;
+        dstY = originY + (dstY - originY) * animScale;
+        dstW *= animScale;
+        dstH *= animScale;
+    }
 
+    const float dstRect[4] = {dstX, dstY, dstW, dstH};
     float uv[4]{};
     computeUvRect(sceneBuf, tex, uv);
-
-    glUseProgram(prog.id);
-    glUniform2f(prog.uViewport, viewW, viewH);
-    glUniform4f(prog.uRect, dstX, dstY, dstW, dstH);
-    glUniform4f(prog.uSrcUv, uv[0], uv[1], uv[2], uv[3]);
-    glUniform2f(prog.uClipOrigin, clipX, clipY);
-    glUniform2f(prog.uClipSize, clipW, clipH);
-    glUniform1f(prog.uRadius, radiusPx);
-    glUniform1f(prog.uOpacity, std::clamp(opacity * sceneBuf->opacity, 0.0f, 1.0f));
-    glUniform1f(prog.uForceOpaque, attribs.has_alpha ? 0.0f : 1.0f);
-    if (prog.uTime >= 0) glUniform1f(prog.uTime, timeSec);
-    if (prog.uEffectStrength >= 0) glUniform1f(prog.uEffectStrength, static_cast<float>(config.liquidGlassStrength));
-    if (prog.uWindowBlurEnabled >= 0) {
-        glUniform1f(prog.uWindowBlurEnabled, (hasBackdrop && config.windowBlurEnabled && blurTex != 0) ? 1.0f : 0.0f);
-    }
-    if (prog.uHasBackdrop >= 0) {
-        glUniform1f(prog.uHasBackdrop, (hasBackdrop && sceneTex != 0) ? 1.0f : 0.0f);
-    }
-
     const GLint filter = (sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(attribs.target, attribs.tex);
-    glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, filter);
-    glUniform1i(prog.uTex, 0);
 
-    if (prog.uBlurTex >= 0) {
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, blurTex ? blurTex : sceneTex);
-        glUniform1i(prog.uBlurTex, 1);
-    }
-    if (prog.uSceneTex >= 0) {
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, sceneTex ? sceneTex : blurTex);
-        glUniform1i(prog.uSceneTex, 2);
-    }
-
-    glEnableVertexAttribArray(static_cast<GLuint>(prog.aPos));
-    glVertexAttribPointer(static_cast<GLuint>(prog.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(static_cast<GLuint>(prog.aPos));
-
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(attribs.target, 0);
+    drawSurfaceQuad(
+        prog, attribs.target, attribs.tex, filter, dstRect, uv,
+        clipX, clipY, clipW, clipH, radiusPx, opacity * sceneBuf->opacity,
+        !attribs.has_alpha, hasBackdrop, blurTex, sceneTex, timeSec, config, viewW, viewH);
 }
 
 void ShaderRenderer::drawTreeBuffers(
@@ -580,7 +625,7 @@ void ShaderRenderer::drawTreeBuffers(
         [](wlr_scene_buffer* sb, int, int, void* data) {
             auto* c = static_cast<TreeCtx*>(data);
             c->self->drawSceneBuffer(
-                sb, c->sx, c->sy, 0.0f, 0.0f, c->out,
+                sb, c->sx, c->sy, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, c->out,
                 0.0f, 0.0f, 0.0f, 0.0f,
                 0.0f, 1.0f, false, 0, 0, 0.0f, kDefaultCfg, c->vw, c->vh);
         },
@@ -625,7 +670,7 @@ bool ShaderRenderer::renderOutput(
     wlr_scene_tree* overlayLayer,
     wlr_scene_tree* lockLayer,
     bool sessionLocked,
-    const WorkspaceManager& workspaces,
+    WorkspaceManager& workspaces,
     const ConfigData& config,
     const ThemePalette& palette) {
     if (!m_ready || !out || !out->wl || out->fullBox.width <= 0 || out->fullBox.height <= 0) return false;
@@ -672,13 +717,76 @@ bool ShaderRenderer::renderOutput(
             return false;
         }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget.fbo);
-        glViewport(0, 0, bufW, bufH);
+        for (uint64_t expiredId : workspaces.takeExpiredSnapshotIds()) {
+            auto sit = m_windowSnapshots.find(expiredId);
+            if (sit != m_windowSnapshots.end()) {
+                destroyOutputFbo(sit->second);
+                m_windowSnapshots.erase(sit);
+            }
+        }
+
+        glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+        // Collect visible windows early so raw snapshots can be updated before scene compositing
+        std::vector<const ToplevelView*> ordered;
+        if (!sessionLocked && windowLayer) {
+            wlr_scene_node* child = nullptr;
+            wl_list_for_each(child, &windowLayer->children, link) {
+                auto* v = static_cast<const ToplevelView*>(child->data);
+                if (v && v->mapped && v->output == out->wl &&
+                    workspaces.isWorkspaceVisible(out, v->workspace)) {
+                    ordered.push_back(v);
+                }
+            }
+            if (config.windowAnimationsEnabled) {
+                for (const ToplevelView* v : ordered) {
+                    if (!v->surfaceTree || v->fullscreen) continue;
+                    const Rect r = workspaces.viewRect(v, out);
+                    const wlr_box geo = v->contentGeometry(r);
+                    const int cw = (geo.width > 0) ? geo.width : r.width;
+                    const int ch = (geo.height > 0) ? geo.height : r.height;
+                    const int cwPx = std::clamp(static_cast<int>(std::lround(cw * scaleX)), 1, bufW);
+                    const int chPx = std::clamp(static_cast<int>(std::lround(ch * scaleY)), 1, bufH);
+                    OutputFbo& snap = m_windowSnapshots[v->id];
+                    if (v->snapshotDirty || !snap.tex || snap.width != cwPx || snap.height != chPx) {
+                        if (ensureOutputFbo(snap, cwPx, chPx)) {
+                            glBindFramebuffer(GL_FRAMEBUFFER, snap.fbo);
+                            glViewport(0, 0, cwPx, chPx);
+                            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                            glClear(GL_COLOR_BUFFER_BIT);
+                            const float localOffX = -static_cast<float>(r.x - out->fullBox.x) * scaleX;
+                            const float localOffY = -static_cast<float>(r.y - out->fullBox.y) * scaleY;
+                            WindowBufferVisitCtx cap{
+                                this, scaleX, scaleY, localOffX, localOffY, 1.0f, 0.0f, 0.0f, out,
+                                0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, 0, 0, timeSec, &config,
+                                static_cast<float>(cwPx), static_cast<float>(chPx)};
+                            wlr_scene_node_for_each_buffer(
+                                &v->surfaceTree->node,
+                                [](wlr_scene_buffer* sb, int, int, void* data) {
+                                    auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                                    wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                                    if (!ss || isPopupSurfaceNode(ss)) return;
+                                    ctx->renderer->drawSceneBuffer(
+                                        sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
+                                        1.0f, 0.0f, 0.0f, ctx->out,
+                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
+                                        0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
+                                },
+                                &cap);
+                            v->snapshotDirty = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget.fbo);
+        glViewport(0, 0, bufW, bufH);
 
         glClearColor(
             static_cast<float>(palette.background.redF()),
@@ -686,7 +794,6 @@ bool ShaderRenderer::renderOutput(
             static_cast<float>(palette.background.blueF()),
             1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-        glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
 
         if (sessionLocked) {
             // Isolate screen content while locked: only draw lock surfaces above solid backdrop.
@@ -696,22 +803,14 @@ bool ShaderRenderer::renderOutput(
             drawTreeBuffers(bgLayer, scaleX, scaleY, out, viewW, viewH);
             drawTreeBuffers(bottomLayer, scaleX, scaleY, out, viewW, viewH);
 
-            // Collect visible windows in stacking order (supports sliding workspace transitions)
-            std::vector<const ToplevelView*> ordered;
-            if (windowLayer) {
-                wlr_scene_node* child = nullptr;
-                wl_list_for_each(child, &windowLayer->children, link) {
-                    auto* v = static_cast<const ToplevelView*>(child->data);
-                    if (v && v->mapped && v->output == out->wl &&
-                        workspaces.isWorkspaceVisible(out, v->workspace)) {
-                        ordered.push_back(v);
-                    }
-                }
-            }
-
             // 2. Build backdrop snapshot + Dual Kawase blur pyramid for translucent/effect windows
             const float blurOffset = 0.5f + (std::clamp(config.blurStrength, 0, 64) / 64.0f) * 1.25f;
-            const bool wantBackdrop = !ordered.empty() && m_blur.isReady() &&
+            const bool hasClosingOnOut = std::any_of(
+                workspaces.closingWindows().begin(), workspaces.closingWindows().end(),
+                [&](const ClosingWindowAnim& c) {
+                    return c.output == out->wl && workspaces.isWorkspaceVisible(out, c.workspace);
+                });
+            const bool wantBackdrop = (!ordered.empty() || hasClosingOnOut) && m_blur.isReady() &&
                                       (config.windowBlurEnabled || m_activeEffect != QStringLiteral("none"));
             if (wantBackdrop) {
                 m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
@@ -739,11 +838,23 @@ bool ShaderRenderer::renderOutput(
                 const int cw = (geo.width > 0) ? geo.width : r.width;
                 const int ch = (geo.height > 0) ? geo.height : r.height;
                 const float xShiftPx = workspaces.workspaceShiftLogicalX(out, v->workspace) * scaleX;
-                const float clipX = static_cast<float>(r.x - out->fullBox.x) * scaleX + xShiftPx;
-                const float clipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
-                const float clipW = static_cast<float>(cw) * scaleX;
-                const float clipH = static_cast<float>(ch) * scaleY;
-                const float radiusPx = v->fullscreen ? 0.0f : std::max(0, config.cornerRadius) * scaleAvg;
+                const float baseClipX = static_cast<float>(r.x - out->fullBox.x) * scaleX + xShiftPx;
+                const float baseClipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
+                const float baseClipW = static_cast<float>(cw) * scaleX;
+                const float baseClipH = static_cast<float>(ch) * scaleY;
+
+                const float animScale = v->openAnimActive ? (0.76f + 0.24f * v->openAnimProgress) : 1.0f;
+                const float animAlpha = v->openAnimActive
+                                            ? std::clamp(0.08f + 0.92f * v->openAnimProgress, 0.0f, 1.0f)
+                                            : 1.0f;
+                const float originX = baseClipX + 0.5f * baseClipW;
+                const float originY = baseClipY + 0.5f * baseClipH;
+                const float clipW = baseClipW * animScale;
+                const float clipH = baseClipH * animScale;
+                const float clipX = originX - 0.5f * clipW;
+                const float clipY = originY - 0.5f * clipH;
+                const float radiusPx = v->fullscreen ? 0.0f
+                                                     : std::max(0, config.cornerRadius) * scaleAvg * animScale;
 
                 const bool isFocused = (v == workspaces.focused());
                 float opacity = isFocused
@@ -753,6 +864,7 @@ bool ShaderRenderer::renderOutput(
                     opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
                 }
                 if (v->fullscreen) opacity = 1.0f;
+                opacity *= animAlpha;
 
                 // Refresh blur pyramid if this window overlaps previously drawn windows (floating over tiled).
                 if (wantBackdrop && !v->fullscreen) {
@@ -770,7 +882,8 @@ bool ShaderRenderer::renderOutput(
                 const GLuint sceneTex = wantBackdrop ? m_blur.snapshotTexture(out->wl) : 0;
 
                 WindowBufferVisitCtx visit{
-                    this, scaleX, scaleY, xShiftPx, 0.0f, out, clipX, clipY, clipW, clipH,
+                    this, scaleX, scaleY, xShiftPx, 0.0f, animScale, originX, originY,
+                    out, clipX, clipY, clipW, clipH,
                     radiusPx, opacity, wantBackdrop && !v->fullscreen,
                     blurTex, sceneTex, timeSec, &config, viewW, viewH};
                 wlr_scene_node_for_each_buffer(
@@ -780,7 +893,8 @@ bool ShaderRenderer::renderOutput(
                         wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
                         if (!ss || isPopupSurfaceNode(ss)) return;
                         ctx->renderer->drawSceneBuffer(
-                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY, ctx->out,
+                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
+                            ctx->animScale, ctx->originX, ctx->originY, ctx->out,
                             ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
                             ctx->radiusPx, ctx->opacity, ctx->hasBackdrop,
                             ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
@@ -788,10 +902,61 @@ bool ShaderRenderer::renderOutput(
                     },
                     &visit);
 
-                const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
-                drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
-                           isFocused ? activeCol : inactiveCol, viewW, viewH);
+                const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg * animScale;
+                const float* baseCol = isFocused ? activeCol : inactiveCol;
+                const float borderCol[4] = {
+                    baseCol[0] * animAlpha, baseCol[1] * animAlpha,
+                    baseCol[2] * animAlpha, baseCol[3] * animAlpha};
+                drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx, borderCol, viewW, viewH);
                 drawnBoxes.push_back(DrawnRect{clipX, clipY, clipW, clipH});
+            }
+
+            // 2b. Render closing window snapshot animations along the configured curve
+            for (const ClosingWindowAnim& c : workspaces.closingWindows()) {
+                if (c.output != out->wl || !workspaces.isWorkspaceVisible(out, c.workspace)) continue;
+                auto snapIt = m_windowSnapshots.find(c.viewId);
+                if (snapIt == m_windowSnapshots.end() || !snapIt->second.tex) continue;
+
+                const float xShiftPx = workspaces.workspaceShiftLogicalX(out, c.workspace) * scaleX;
+                const float baseX = static_cast<float>(c.rect.x - out->fullBox.x) * scaleX + xShiftPx;
+                const float baseY = static_cast<float>(c.rect.y - out->fullBox.y) * scaleY;
+                const float baseW = static_cast<float>(c.contentW) * scaleX;
+                const float baseH = static_cast<float>(c.contentH) * scaleY;
+
+                const float animScale = std::max(0.05f, 1.0f - 0.30f * c.progress);
+                const float animAlpha = std::clamp(1.0f - c.progress, 0.0f, 1.0f);
+                const float cw = baseW * animScale;
+                const float ch = baseH * animScale;
+                const float cx = baseX + 0.5f * baseW - 0.5f * cw;
+                const float cy = baseY + 0.5f * baseH - 0.5f * ch;
+                const float rad = c.radiusPx * scaleAvg * animScale;
+
+                if (wantBackdrop) {
+                    const bool overlapsLower = std::any_of(drawnBoxes.begin(), drawnBoxes.end(), [&](const DrawnRect& p) {
+                        return cx < p.x + p.w && cx + cw > p.x && cy < p.y + p.h && cy + ch > p.y;
+                    });
+                    if (overlapsLower) {
+                        m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
+                                     config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+                    }
+                }
+
+                const GLuint blurTex = wantBackdrop ? m_blur.blurredTexture(out->wl) : 0;
+                const GLuint sceneTex = wantBackdrop ? m_blur.snapshotTexture(out->wl) : 0;
+                const float dstRect[4] = {cx, cy, cw, ch};
+                static constexpr float kUnitUv[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+                drawSurfaceQuad(
+                    m_surface2d, GL_TEXTURE_2D, snapIt->second.tex, GL_LINEAR, dstRect, kUnitUv,
+                    cx, cy, cw, ch, rad, c.baseOpacity * animAlpha, false, wantBackdrop,
+                    blurTex, sceneTex, timeSec, config, viewW, viewH);
+
+                const float bw = std::max(0, config.borderWidth) * scaleAvg * animScale;
+                const float* baseCol = c.focused ? activeCol : inactiveCol;
+                const float borderCol[4] = {
+                    baseCol[0] * animAlpha, baseCol[1] * animAlpha,
+                    baseCol[2] * animAlpha, baseCol[3] * animAlpha};
+                drawBorder(cx, cy, cw, ch, bw, rad, borderCol, viewW, viewH);
+                drawnBoxes.push_back(DrawnRect{cx, cy, cw, ch});
             }
 
             // 3. Unclipped XDG popups & unmanaged X11 menus above windows
@@ -799,7 +964,8 @@ bool ShaderRenderer::renderOutput(
                 if (!v->surfaceTree) continue;
                 const float xShiftPx = workspaces.workspaceShiftLogicalX(out, v->workspace) * scaleX;
                 WindowBufferVisitCtx visit{
-                    this, scaleX, scaleY, xShiftPx, 0.0f, out, 0.0f, 0.0f, 0.0f, 0.0f,
+                    this, scaleX, scaleY, xShiftPx, 0.0f, 1.0f, 0.0f, 0.0f,
+                    out, 0.0f, 0.0f, 0.0f, 0.0f,
                     0.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
                 wlr_scene_node_for_each_buffer(
                     &v->surfaceTree->node,
@@ -808,7 +974,8 @@ bool ShaderRenderer::renderOutput(
                         wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
                         if (!ss || !isPopupSurfaceNode(ss)) return;
                         ctx->renderer->drawSceneBuffer(
-                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY, ctx->out,
+                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
+                            1.0f, 0.0f, 0.0f, ctx->out,
                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
                             0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
                     },

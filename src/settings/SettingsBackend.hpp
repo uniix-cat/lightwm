@@ -37,6 +37,10 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(int windowBlurPasses READ windowBlurPasses WRITE setWindowBlurPasses NOTIFY changed)
     Q_PROPERTY(QString customShaderName READ customShaderName WRITE setCustomShaderName NOTIFY changed)
     Q_PROPERTY(double liquidGlassStrength READ liquidGlassStrength WRITE setLiquidGlassStrength NOTIFY changed)
+    Q_PROPERTY(bool windowAnimationsEnabled READ windowAnimationsEnabled WRITE setWindowAnimationsEnabled NOTIFY changed)
+    Q_PROPERTY(int windowAnimDurationMs READ windowAnimDurationMs WRITE setWindowAnimDurationMs NOTIFY changed)
+    Q_PROPERTY(QString windowAnimCurve READ windowAnimCurve WRITE setWindowAnimCurve NOTIFY changed)
+    Q_PROPERTY(QStringList availableAnimCurves READ availableAnimCurves CONSTANT)
     Q_PROPERTY(QStringList availableShaders READ availableShaders NOTIFY toolkitListsChanged)
     Q_PROPERTY(QString userShadersDir READ userShadersDir CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
@@ -130,6 +134,19 @@ public:
 
     double liquidGlassStrength() const { return m_cfg.liquidGlassStrength; }
     void setLiquidGlassStrength(double v) { m_cfg.liquidGlassStrength = qBound(0.0, v, 1.5); applyAndSave(); }
+
+    bool windowAnimationsEnabled() const { return m_cfg.windowAnimationsEnabled; }
+    void setWindowAnimationsEnabled(bool v) { m_cfg.windowAnimationsEnabled = v; applyAndSave(); }
+
+    int windowAnimDurationMs() const { return m_cfg.windowAnimDurationMs; }
+    void setWindowAnimDurationMs(int v) { m_cfg.windowAnimDurationMs = qBound(80, v, 800); applyAndSave(); }
+
+    QString windowAnimCurve() const { return m_cfg.windowAnimCurve; }
+    void setWindowAnimCurve(const QString& v) { m_cfg.windowAnimCurve = v.trimmed(); applyAndSave(); }
+    QStringList availableAnimCurves() const {
+        return {QStringLiteral("ease-in"), QStringLiteral("ease-in-quint"), QStringLiteral("ease-out"),
+                QStringLiteral("ease-in-out"), QStringLiteral("linear")};
+    }
 
     QStringList availableShaders() const;
     QString userShadersDir() const;

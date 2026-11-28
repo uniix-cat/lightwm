@@ -47,6 +47,12 @@ struct ToplevelView {
     Rect floatRect{120, 90, 900, 620};
     bool floatInitialized = false;
 
+    // Open animation state + raw pixel snapshot invalidation flag
+    bool openAnimActive = false;
+    float openAnimProgress = 1.0f; // eased [0..1]
+    std::chrono::steady_clock::time_point openAnimStart{};
+    mutable bool snapshotDirty = true;
+
     WlrListener mapListener;
     WlrListener unmapListener;
     WlrListener commitListener;
@@ -68,6 +74,21 @@ struct ToplevelView {
     QString titleString() const;
     QString appIdString() const;
     wlr_box contentGeometry(const Rect& fallback) const;
+};
+
+struct ClosingWindowAnim {
+    uint64_t viewId = 0;
+    wlr_output* output = nullptr;
+    int workspace = 1;
+    Rect rect{};
+    int contentW = 0;
+    int contentH = 0;
+    float baseOpacity = 1.0f;
+    float radiusPx = 0.0f;
+    bool focused = false;
+    float progress = 0.0f; // eased [0..1]
+    std::chrono::steady_clock::time_point animStart{};
+    int durationMs = 260;
 };
 
 struct WorkspaceTransition {
@@ -125,7 +146,7 @@ public:
     void focusDirection(FocusDirection dir, wlr_seat* seat);
     void cycleFocus(wlr_seat* seat);
 
-    // 3-finger touchpad swipe gesture + slide animation
+    // 3-finger touchpad swipe gesture + slide / window open-close animations
     void beginSwipeGesture(double cursorX, double cursorY);
     void updateSwipeGesture(double totalDx, double totalDy);
     void endSwipeGesture(bool cancelled, wlr_seat* seat, bool suppressSeatFocus);
@@ -133,6 +154,9 @@ public:
     bool isWorkspaceVisible(const CompositorOutput* out, int ws) const;
     float workspaceShiftLogicalX(const CompositorOutput* out, int ws) const;
     bool hasActiveTransition(const CompositorOutput* out) const;
+    const std::vector<ClosingWindowAnim>& closingWindows() const { return m_closingAnims; }
+    std::vector<uint64_t> takeExpiredSnapshotIds();
+    static double evaluateAnimCurve(const QString& curveSpec, double t);
 
     void beginInteractiveMove(ToplevelView* view, double cursorX, double cursorY);
     void beginInteractiveResize(ToplevelView* view, uint32_t edges, double cursorX, double cursorY);
@@ -147,6 +171,8 @@ private:
     void applyGeometryAndBorders(ToplevelView* view, const Rect& rect);
     void updateBorderColors();
     void removeView(ToplevelView* raw, wlr_seat* seat);
+    void startOpenAnimation(ToplevelView* view);
+    void queueClosingAnimation(ToplevelView* view);
     static double easeOutCubic(double t);
 
     wlr_scene_tree* m_windowLayer = nullptr;
@@ -158,6 +184,8 @@ private:
     uint64_t m_nextId = 1;
     bool m_sceneBordersEnabled = true;
     std::vector<std::unique_ptr<ToplevelView>> m_windows;
+    std::vector<ClosingWindowAnim> m_closingAnims;
+    std::vector<uint64_t> m_expiredSnapshotIds;
     ToplevelView* m_focused = nullptr;
 
     std::unordered_map<wlr_output*, WorkspaceTransition> m_transitions;

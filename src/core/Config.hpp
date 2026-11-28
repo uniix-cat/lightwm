@@ -36,6 +36,9 @@ struct ConfigData {
     int windowBlurPasses = 3;            // 1..5 Kawase pyramid passes
     QString customShaderName = QStringLiteral("liquid_glass"); // "none", "liquid_glass", "frosted", or ~/.config/lightwm/shaders/<name>.frag
     double liquidGlassStrength = 0.65;   // 0.0..1.5 effect intensity uniform
+    bool windowAnimationsEnabled = true;
+    int windowAnimDurationMs = 260;      // 80..800 ms open/close duration
+    QString windowAnimCurve = QStringLiteral("ease-in"); // "ease-in", "ease-in-quint", "ease-out", "ease-in-out", "linear", or "x1,y1,x2,y2"
 
     // Workspaces & tiling
     int workspaceCount = 9;

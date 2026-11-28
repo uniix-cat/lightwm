@@ -42,7 +42,7 @@ public:
         wlr_scene_tree* overlayLayer,
         wlr_scene_tree* lockLayer,
         bool sessionLocked,
-        const WorkspaceManager& workspaces,
+        WorkspaceManager& workspaces,
         const ConfigData& config,
         const ThemePalette& palette);
 
@@ -88,6 +88,9 @@ private:
         float scaleY,
         float offsetX,
         float offsetY,
+        float animScale,
+        float originX,
+        float originY,
         const CompositorOutput* out,
         float clipX,
         float clipY,
@@ -95,6 +98,28 @@ private:
         float clipH,
         float radiusPx,
         float opacity,
+        bool hasBackdrop,
+        GLuint blurTex,
+        GLuint sceneTex,
+        float timeSec,
+        const ConfigData& config,
+        float viewW,
+        float viewH);
+
+    void drawSurfaceQuad(
+        const GlProgram& prog,
+        GLenum texTarget,
+        GLuint texId,
+        GLint filter,
+        const float dstRect[4],
+        const float uvRect[4],
+        float clipX,
+        float clipY,
+        float clipW,
+        float clipH,
+        float radiusPx,
+        float opacity,
+        bool forceOpaque,
         bool hasBackdrop,
         GLuint blurTex,
         GLuint sceneTex,
@@ -144,6 +169,7 @@ private:
     GlProgram m_blit;
 
     std::unordered_map<wlr_output*, OutputFbo> m_outputFbos;
+    std::unordered_map<uint64_t, OutputFbo> m_windowSnapshots;
 };
 
 } // namespace lightwm::comp

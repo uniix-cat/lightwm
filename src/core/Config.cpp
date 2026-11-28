@@ -72,6 +72,10 @@ ConfigData ConfigStore::load() {
     cfg.windowBlurPasses = qBound(1, root.value(QStringLiteral("windowBlurPasses")).toInt(cfg.windowBlurPasses), 5);
     cfg.customShaderName = root.value(QStringLiteral("customShaderName")).toString(cfg.customShaderName).trimmed();
     cfg.liquidGlassStrength = qBound(0.0, root.value(QStringLiteral("liquidGlassStrength")).toDouble(cfg.liquidGlassStrength), 1.5);
+    cfg.windowAnimationsEnabled = root.value(QStringLiteral("windowAnimationsEnabled")).toBool(cfg.windowAnimationsEnabled);
+    cfg.windowAnimDurationMs = qBound(80, root.value(QStringLiteral("windowAnimDurationMs")).toInt(cfg.windowAnimDurationMs), 800);
+    cfg.windowAnimCurve = root.value(QStringLiteral("windowAnimCurve")).toString(cfg.windowAnimCurve).trimmed();
+    if (cfg.windowAnimCurve.isEmpty()) cfg.windowAnimCurve = QStringLiteral("ease-in");
 
     cfg.workspaceCount = qBound(1, root.value(QStringLiteral("workspaceCount")).toInt(cfg.workspaceCount), 12);
     cfg.dwindleSplitRatio = qBound(0.2, root.value(QStringLiteral("dwindleSplitRatio")).toDouble(cfg.dwindleSplitRatio), 0.8);
@@ -153,6 +157,9 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("windowBlurPasses"), cfg.windowBlurPasses);
     root.insert(QStringLiteral("customShaderName"), cfg.customShaderName);
     root.insert(QStringLiteral("liquidGlassStrength"), cfg.liquidGlassStrength);
+    root.insert(QStringLiteral("windowAnimationsEnabled"), cfg.windowAnimationsEnabled);
+    root.insert(QStringLiteral("windowAnimDurationMs"), cfg.windowAnimDurationMs);
+    root.insert(QStringLiteral("windowAnimCurve"), cfg.windowAnimCurve);
 
     root.insert(QStringLiteral("workspaceCount"), cfg.workspaceCount);
     root.insert(QStringLiteral("dwindleSplitRatio"), cfg.dwindleSplitRatio);

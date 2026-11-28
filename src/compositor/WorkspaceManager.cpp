@@ -72,6 +72,8 @@ void WorkspaceManager::shutdown() {
     m_interactiveOp = InteractiveOp::None;
     m_swipeOutput = nullptr;
     m_transitions.clear();
+    m_closingAnims.clear();
+    m_expiredSnapshotIds.clear();
     m_windows.clear();
 }
 
@@ -131,6 +133,16 @@ void WorkspaceManager::removeView(ToplevelView* raw, wlr_seat* seat) {
     raw->requestActivateListener.detach();
 
     wlr_output* wlOut = raw->output;
+    if (raw->mapped) {
+        queueClosingAnimation(raw);
+    }
+    raw->mapped = false;
+    const bool keptByClosingAnim = std::any_of(
+        m_closingAnims.begin(), m_closingAnims.end(),
+        [id = raw->id](const ClosingWindowAnim& c) { return c.viewId == id; });
+    if (!keptByClosingAnim) {
+        m_expiredSnapshotIds.push_back(raw->id);
+    }
     if (m_opView == raw) endInteractiveOp();
     if (m_focused == raw) m_focused = nullptr;
 
@@ -194,6 +206,7 @@ void WorkspaceManager::addToplevel(
             return;
         }
         if (raw->mapped) {
+            raw->snapshotDirty = true;
             CompositorOutput* out = m_outputs->findByWlr(raw->output);
             if (out) {
                 applyGeometryAndBorders(raw, activeRectFor(raw, out));
@@ -204,6 +217,7 @@ void WorkspaceManager::addToplevel(
 
     view->mapListener.attach(&toplevel->base->surface->events.map, [this, raw, seat](void*) {
         raw->mapped = true;
+        raw->snapshotDirty = true;
         CompositorOutput* out = m_outputs->findByWlr(raw->output);
         if (!out) out = m_outputs->primaryOutput();
         if (out) {
@@ -221,6 +235,7 @@ void WorkspaceManager::addToplevel(
                 raw->floatInitialized = true;
             }
             relayoutOutput(out);
+            startOpenAnimation(raw);
             if (raw->workspace == out->activeWorkspace) {
                 focusToplevel(raw, seat);
             }
@@ -229,6 +244,9 @@ void WorkspaceManager::addToplevel(
     });
 
     view->unmapListener.attach(&toplevel->base->surface->events.unmap, [this, raw, seat](void*) {
+        if (raw->mapped) {
+            queueClosingAnimation(raw);
+        }
         raw->mapped = false;
         if (m_opView == raw) endInteractiveOp();
         if (m_focused == raw) m_focused = nullptr;
@@ -341,6 +359,7 @@ void WorkspaceManager::addXWaylandSurface(
 
         raw->commitListener.attach(&raw->xsurface->surface->events.commit, [this, raw](void*) {
             if (raw->mapped) {
+                raw->snapshotDirty = true;
                 if (CompositorOutput* out = m_outputs->findByWlr(raw->output)) {
                     applyGeometryAndBorders(raw, activeRectFor(raw, out));
                     m_outputs->scheduleFrame(out->wl);
@@ -350,6 +369,7 @@ void WorkspaceManager::addXWaylandSurface(
 
         raw->mapListener.attach(&raw->xsurface->surface->events.map, [this, raw, seat](void*) {
             raw->mapped = true;
+            raw->snapshotDirty = true;
             raw->floating = shouldFloatX11(raw->xsurface) || raw->floating;
             CompositorOutput* out = m_outputs->findByWlr(raw->output);
             if (!out) out = m_outputs->primaryOutput();
@@ -369,6 +389,7 @@ void WorkspaceManager::addXWaylandSurface(
                     raw->floatInitialized = true;
                 }
                 relayoutOutput(out);
+                startOpenAnimation(raw);
                 if (raw->workspace == out->activeWorkspace) {
                     focusToplevel(raw, seat);
                 }
@@ -377,6 +398,9 @@ void WorkspaceManager::addXWaylandSurface(
         });
 
         raw->unmapListener.attach(&raw->xsurface->surface->events.unmap, [this, raw, seat](void*) {
+            if (raw->mapped) {
+                queueClosingAnimation(raw);
+            }
             raw->mapped = false;
             if (m_opView == raw) endInteractiveOp();
             if (m_focused == raw) m_focused = nullptr;
@@ -714,6 +738,132 @@ double WorkspaceManager::easeOutCubic(double t) {
     return 1.0 - inv * inv * inv;
 }
 
+double WorkspaceManager::evaluateAnimCurve(const QString& curveSpec, double t) {
+    const double clamped = std::clamp(t, 0.0, 1.0);
+    if (clamped <= 0.0 || clamped >= 1.0) return clamped;
+
+    const QString spec = curveSpec.trimmed().toLower();
+    if (spec == QStringLiteral("linear")) return clamped;
+
+    double x1 = 0.64, y1 = 0.0, x2 = 0.88, y2 = 0.22; // Default "ease-in": slow start, fast end
+    if (spec == QStringLiteral("ease-in-quint")) {
+        x1 = 0.75; y1 = 0.0; x2 = 0.95; y2 = 0.15;
+    } else if (spec == QStringLiteral("ease-out")) {
+        x1 = 0.16; y1 = 1.0; x2 = 0.30; y2 = 1.0;
+    } else if (spec == QStringLiteral("ease-in-out")) {
+        x1 = 0.45; y1 = 0.0; x2 = 0.55; y2 = 1.0;
+    } else if (spec.contains(QLatin1Char(','))) {
+        const QStringList parts = spec.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        if (parts.size() == 4) {
+            bool ok0 = false, ok1 = false, ok2 = false, ok3 = false;
+            const double px1 = parts[0].trimmed().toDouble(&ok0);
+            const double py1 = parts[1].trimmed().toDouble(&ok1);
+            const double px2 = parts[2].trimmed().toDouble(&ok2);
+            const double py2 = parts[3].trimmed().toDouble(&ok3);
+            if (ok0 && ok1 && ok2 && ok3) {
+                x1 = std::clamp(px1, 0.0, 1.0);
+                y1 = std::clamp(py1, -0.5, 1.5);
+                x2 = std::clamp(px2, 0.0, 1.0);
+                y2 = std::clamp(py2, -0.5, 1.5);
+            }
+        }
+    }
+
+    auto sampleX = [x1, x2](double u) {
+        const double inv = 1.0 - u;
+        return 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
+    };
+    auto sampleY = [y1, y2](double u) {
+        const double inv = 1.0 - u;
+        return 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u;
+    };
+    auto slopeX = [x1, x2](double u) {
+        const double inv = 1.0 - u;
+        return 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
+    };
+
+    double lo = 0.0, hi = 1.0, u = clamped;
+    for (int i = 0; i < 6; ++i) {
+        const double err = sampleX(u) - clamped;
+        if (std::abs(err) < 1e-5) break;
+        if (err < 0.0) lo = u;
+        else hi = u;
+        const double dx = slopeX(u);
+        if (dx > 1e-5) {
+            const double next = u - err / dx;
+            u = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
+        } else {
+            u = 0.5 * (lo + hi);
+        }
+    }
+    return sampleY(u);
+}
+
+void WorkspaceManager::startOpenAnimation(ToplevelView* view) {
+    if (!view || !m_config.windowAnimationsEnabled) {
+        if (view) {
+            view->openAnimActive = false;
+            view->openAnimProgress = 1.0f;
+        }
+        return;
+    }
+    view->openAnimActive = true;
+    view->openAnimProgress = 0.0f;
+    view->openAnimStart = std::chrono::steady_clock::now();
+    if (m_outputs) m_outputs->scheduleFrame(view->output);
+}
+
+void WorkspaceManager::queueClosingAnimation(ToplevelView* view) {
+    if (!view || !m_config.windowAnimationsEnabled || view->fullscreen) return;
+    const bool exists = std::any_of(
+        m_closingAnims.begin(), m_closingAnims.end(),
+        [id = view->id](const ClosingWindowAnim& c) { return c.viewId == id; });
+    if (exists) return;
+
+    CompositorOutput* out = m_outputs ? m_outputs->findByWlr(view->output) : nullptr;
+    if (!out) out = m_outputs ? m_outputs->primaryOutput() : nullptr;
+    if (!out) return;
+
+    const Rect r = activeRectFor(view, out);
+    const wlr_box geo = view->contentGeometry(r);
+    const int cw = (geo.width > 0) ? geo.width : r.width;
+    const int ch = (geo.height > 0) ? geo.height : r.height;
+    if (cw <= 0 || ch <= 0) return;
+
+    float opacity = (view == m_focused)
+                        ? static_cast<float>(m_config.activeWindowOpacity)
+                        : static_cast<float>(m_config.inactiveWindowOpacity);
+    const QString appId = view->appIdString().toLower();
+    for (const char* k : {"kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "xterm"}) {
+        if (appId.contains(QLatin1String(k))) {
+            opacity = std::min(opacity, static_cast<float>(m_config.terminalOpacity));
+            break;
+        }
+    }
+
+    ClosingWindowAnim anim;
+    anim.viewId = view->id;
+    anim.output = out->wl;
+    anim.workspace = view->workspace;
+    anim.rect = r;
+    anim.contentW = cw;
+    anim.contentH = ch;
+    anim.baseOpacity = opacity;
+    anim.radiusPx = static_cast<float>(std::max(0, m_config.cornerRadius));
+    anim.focused = (view == m_focused);
+    anim.progress = 0.0f;
+    anim.animStart = std::chrono::steady_clock::now();
+    anim.durationMs = std::clamp(m_config.windowAnimDurationMs, 80, 800);
+    m_closingAnims.push_back(anim);
+    if (m_outputs) m_outputs->scheduleFrame(out->wl);
+}
+
+std::vector<uint64_t> WorkspaceManager::takeExpiredSnapshotIds() {
+    std::vector<uint64_t> out;
+    out.swap(m_expiredSnapshotIds);
+    return out;
+}
+
 void WorkspaceManager::switchWorkspace(int ws, wlr_seat* seat, bool suppressSeatFocus) {
     CompositorOutput* out = m_outputs->primaryOutput();
     if (!out) return;
@@ -820,36 +970,81 @@ void WorkspaceManager::endSwipeGesture(bool cancelled, wlr_seat* seat, bool supp
 
 void WorkspaceManager::stepAnimations(CompositorOutput* out) {
     if (!out) return;
-    auto it = m_transitions.find(out->wl);
-    if (it == m_transitions.end() || it->second.mode != WorkspaceTransition::Mode::Animating) return;
-
-    WorkspaceTransition& tr = it->second;
     const auto now = std::chrono::steady_clock::now();
-    const double elapsedMs =
-        std::chrono::duration<double, std::milli>(now - tr.animStart).count();
-    const double rawU = (tr.durationMs > 0) ? (elapsedMs / static_cast<double>(tr.durationMs)) : 1.0;
-    const double eased = easeOutCubic(rawU);
 
-    if (tr.committingTarget) {
-        tr.currentProgress = tr.startProgress + (1.0 - tr.startProgress) * eased;
-    } else {
-        tr.currentProgress = tr.startProgress * (1.0 - eased);
+    if (auto it = m_transitions.find(out->wl);
+        it != m_transitions.end() && it->second.mode == WorkspaceTransition::Mode::Animating) {
+        WorkspaceTransition& tr = it->second;
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(now - tr.animStart).count();
+        const double rawU = (tr.durationMs > 0) ? (elapsedMs / static_cast<double>(tr.durationMs)) : 1.0;
+        const double eased = easeOutCubic(rawU);
+
+        if (tr.committingTarget) {
+            tr.currentProgress = tr.startProgress + (1.0 - tr.startProgress) * eased;
+        } else {
+            tr.currentProgress = tr.startProgress * (1.0 - eased);
+        }
+
+        if (rawU >= 1.0) {
+            tr.mode = WorkspaceTransition::Mode::None;
+            tr.currentProgress = 0.0;
+            tr.baseWorkspace = out->activeWorkspace;
+            tr.targetWorkspace = out->activeWorkspace;
+            tr.direction = 0;
+            relayoutOutput(out);
+        }
     }
 
-    if (rawU >= 1.0) {
-        tr.mode = WorkspaceTransition::Mode::None;
-        tr.currentProgress = 0.0;
-        tr.baseWorkspace = out->activeWorkspace;
-        tr.targetWorkspace = out->activeWorkspace;
-        tr.direction = 0;
-        relayoutOutput(out);
+    const int dur = std::clamp(m_config.windowAnimDurationMs, 80, 800);
+    for (auto& w : m_windows) {
+        if (w->output != out->wl || !w->openAnimActive) continue;
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(now - w->openAnimStart).count();
+        const double rawU = elapsedMs / static_cast<double>(dur);
+        if (rawU >= 1.0) {
+            w->openAnimActive = false;
+            w->openAnimProgress = 1.0f;
+        } else {
+            w->openAnimProgress = static_cast<float>(evaluateAnimCurve(m_config.windowAnimCurve, rawU));
+        }
+    }
+
+    for (auto it = m_closingAnims.begin(); it != m_closingAnims.end();) {
+        if (it->output != out->wl) {
+            ++it;
+            continue;
+        }
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(now - it->animStart).count();
+        const double rawU = (it->durationMs > 0) ? (elapsedMs / static_cast<double>(it->durationMs)) : 1.0;
+        if (rawU >= 1.0) {
+            m_expiredSnapshotIds.push_back(it->viewId);
+            it = m_closingAnims.erase(it);
+        } else {
+            it->progress = static_cast<float>(evaluateAnimCurve(m_config.windowAnimCurve, rawU));
+            ++it;
+        }
     }
 }
 
 bool WorkspaceManager::hasActiveTransition(const CompositorOutput* out) const {
     if (!out) return false;
     auto it = m_transitions.find(out->wl);
-    return it != m_transitions.end() && it->second.mode != WorkspaceTransition::Mode::None;
+    if (it != m_transitions.end() && it->second.mode != WorkspaceTransition::Mode::None) {
+        return true;
+    }
+    for (const auto& w : m_windows) {
+        if (w->output == out->wl && w->mapped && w->openAnimActive) {
+            return true;
+        }
+    }
+    for (const auto& c : m_closingAnims) {
+        if (c.output == out->wl) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool WorkspaceManager::isWorkspaceVisible(const CompositorOutput* out, int ws) const {
