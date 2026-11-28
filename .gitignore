@@ -17,7 +17,6 @@ packaging/*.pkg.tar.xz
 # AI Agents & Handoff
 agyc
 HANDOFF.md
-AGENTS.md
 CLAUDE.md
 GEMINI.md
 COPILOT.md

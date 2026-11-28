@@ -1,0 +1,144 @@
+# AGENTS.md — Руководство для ИИ-агентов по LightWM
+
+> **ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ДЛЯ ИИ-АГЕНТОВ:**
+> При **любом** изменении архитектуры, добавлении новой фичи, изменении IPC/конфига/протоколов, появлении нового костыля или закрытии старого — **обнови этот файл (`AGENTS.md`) в той же задаче** до коммита/пуша. Не оставляй документацию устаревшей.
+
+---
+
+## 1. Что это за проект
+
+**LightWM** — лёгкое Wayland-окружение рабочего стола (DE) "из коробки", построенное поверх композитора **River (0.5+)**, на **C++20** и **Qt 6 Quick (QML)**.
+
+- Репозиторий: `https://github.com/uniix-cat/lightwm`
+- Fedora COPR: `uncat/lightwm` (ветки `fedora-45-x86_64`, `fedora-rawhide-x86_64`)
+- Лицензия: GPL-3.0-or-later
+
+---
+
+## 2. Архитектура и структура репозитория
+
+Проект разделён на 4 CMake-таргета и скрипты сессии:
+
+1. **`protocols/` (`lightwm_protocols`, static lib)**
+   - Генерирует C-код и клиентские заголовки через `wayland-scanner` из системных XML (`/usr/share/river-protocols/stable/*`, `/usr/share/wayland-protocols/*`) и vendored XML в `protocols/`:
+     - `protocols/wlr-output-management-unstable-v1.xml`
+     - `protocols/wlr-screencopy-unstable-v1.xml`
+2. **`src/core/` (`lightwm_core`, static lib)**
+   - `Config.hpp/.cpp` — структура `ConfigData` и `ShortcutEntry`, чтение/сохранение `~/.config/lightwm/config.json`.
+   - `Theme.hpp/.cpp` — палитры (`pine`, `cream`), `QFileSystemWatcher` за `config.json`, свойства темы/обоев/блюра для QML (`Theme`).
+   - `ToolkitTheme.hpp/.cpp` — автопоиск и применение тем GTK3/GTK4 (`settings.ini` + `gsettings`), Qt5/Qt6 (`qt6ct.conf`, `qt5ct.conf`, `kdeglobals`), иконок, курсоров и переменных окружения (`QT_QPA_PLATFORMTHEME`, `QT_STYLE_OVERRIDE`, `XCURSOR_THEME`, `XCURSOR_SIZE`) с пробросом в `dbus-update-activation-environment` и `systemctl --user`.
+   - `IpcProtocol.hpp` — путь к Unix-сокету `$XDG_RUNTIME_DIR/lightwm-$WAYLAND_DISPLAY.sock`.
+3. **`src/wm/` (`lightwm-wm`, executable)**
+   - Чистый C++20 Wayland-клиент (event loop на `poll()`: Wayland fd + `libinput` fd + Unix IPC socket fd, без `QApplication`).
+   - `WindowManager.hpp/.cpp` — протоколы `river_window_manager_v1` (v6), `river_layer_shell_v1`, `river_xkb_bindings_v1`, `river_xkb_config_v1`, `river_input_management_v1`, `river_libinput_config_v1`, анимации открытия/закрытия окон, move/resize (`Super + LMB/RMB`), динамические XKB-шорткаты, курсор на `river_seat_v1`.
+   - `LayoutEngine.hpp/.cpp` — рекурсивный Hyprland-style Dwindle BSP тайлинг.
+   - `OutputScaleManager.hpp/.cpp` — управление дробным масштабированием мониторов через `zwlr_output_manager_v1` и передача списка выходов в IPC (`outputs`).
+   - `TouchpadGestures.hpp/.cpp` — 3-пальцевые свайпы для переключения воркспейсов напрямую через `libinput` + `udev`.
+   - `IpcServer.hpp/.cpp` — асинхронный newline-delimited JSON-сервер поверх `AF_UNIX`.
+   - `CornerDecorations.hpp/.cpp` — **legacy / не используется в рендере** (см. раздел «Костыли»).
+4. **`src/shell/` (`lightwm-shell`, executable, Qt6 Quick + `LayerShellQt`)**
+   - `WmClient.hpp/.cpp` — IPC-клиент к `lightwm-wm`.
+   - `services/`:
+     - `AppLauncherService` — парсер `.desktop` файлов и запуск приложений с актуальным `ToolkitTheme::childProcessEnvironment()`.
+     - `BackdropBlurService` — захват экрана в память (`wl_shm`) через `zwlr_screencopy_manager_v1` и `BackdropImageProvider` (`image://backdrop/...`) для живого Gaussian blur.
+     - `NetworkService` (D-Bus NetworkManager), `BluetoothService` (D-Bus BlueZ), `AudioService` (libpulse), `BatteryService` (`/sys/class/power_supply`), `BrightnessService` (`/sys/class/backlight` + `logind`), `NotificationService` (`org.freedesktop.Notifications`), `TrayService` (`org.kde.StatusNotifierWatcher`), `ScreenshotService` (`grim` + `wl-copy`), `SessionLockIntegration` + `LockscreenService` (`ext-session-lock-v1` + PAM).
+   - `qml/`: `Main.qml`, `bar/` (`BarWindow`, `WorkspacesWidget`, `TrayWidget`, `StatusCluster`), `wallpaper/WallpaperWindow.qml`, `launcher/LauncherOverlay.qml`, `popovers/ControlCenterPopover.qml`, `notifications/` (`NotificationStack`, `OsdOverlay`), `screenshot/ScreenshotOverlay.qml`, `lockscreen/LockscreenOverlay.qml`, `components/ThemeSurface.qml` (матовое стекло на базе `QtQuick.Effects.MultiEffect`).
+5. **`src/settings/` (`lightwm-settings`, executable, чистый Qt6 Quick)**
+   - `SettingsBackend.hpp/.cpp` — чтение/сохранение `ConfigData`, отправка `reload_config` по IPC, получение `outputs` от WM, управление темами Qt/GTK и редактором шорткатов.
+   - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
+6. **`packaging/` и `.copr/`**
+   - `lightwm-session`, `lightwm-init`, `.desktop`-файлы, udev-правило для тачпада, `PKGBUILD`, `packaging/lightwm.spec` и `.copr/Makefile` (метод `make_srpm` для COPR).
+
+---
+
+## 3. Что уже сделано
+
+- Сессия Wayland на базе `river` (`lightwm-session` -> `lightwm-init` -> `lightwm-wm` + `lightwm-shell`).
+- Dwindle BSP тайлинг, floating mode (`Super+V`), интерактивное перемещение/ресайз (`Super+LMB/RMB`), фокус по направлениям (`Super+H/J/K/L`), анимации окон.
+- Полноэкранный режим (`Super+F` и `fullscreen_requested`) с корректными `river_window_v1_inform_fullscreen` / `inform_not_fullscreen` и поднятием окна наверх (`place_top`).
+- Дробное масштабирование мониторов (`zwlr_output_manager_v1` + `OutputScaleManager` + `PassThrough` DPI в Qt6 + пресеты/слайдер в `Settings -> Displays`).
+- Управление темами **Qt и GTK** (`colorScheme`, `gtkTheme`, `qtPlatformTheme`, `qtStyle`, `iconTheme`, `cursorTheme`, `cursorSize`) с живым применением через `gsettings`, INI-файлы (`gtk-3.0`, `gtk-4.0`, `qt6ct`, `qt5ct`, `kdeglobals`, `~/.icons/default/index.theme`), `river_seat_v1_set_xcursor_theme` и обновлением окружения запускаемых приложений.
+- Редактор шорткатов с живой записью комбинаций, добавлением кастомных команд и перебиндиванием без перезапуска сессии; выбор терминала по умолчанию.
+- Frosted-glass **Gaussian Blur** в `lightwm-shell` (`ThemeSurface.qml` на `MultiEffect` + `ShaderEffectSource`, живой захват экрана через `BackdropBlurService`, настройки радиуса и прозрачности в `Appearance`).
+- Навигация стрелками (`↑`/`↓` + `Enter`) и фильтрация в `LauncherOverlay.qml`.
+- Панель задач, воркспейсы, SNI-трей, Wi-Fi/BT/звук/яркость/батарея, уведомления, OSD, скриншоты области/экрана, нативный `ext-session-lock-v1` lockscreen.
+- Сборка под Fedora COPR (`packaging/lightwm.spec` + `.copr/Makefile`).
+
+---
+
+## 4. Что НЕ сделано / Что надо сделать (Roadmap & TODO)
+
+- **Полноценная мультимониторность**:
+  - `WindowManager` во многих местах (`onActionSwitchWorkspace`, `ensureValidFocusOnOutput`, `broadcastIpcState`, жесты) завязан на `primaryOutput()`. Нужна модель фокусируемого активного монитора (по курсору/фокусу).
+  - `LauncherOverlay`, `ControlCenterPopover`, `NotificationStack`, `OsdOverlay` привязаны к `Qt.application.screens[0]`, а не к текущему активному монитору.
+  - `ScreenshotOverlay.qml` не прибавляет глобальные координаты `screen.x` / `screen.y` для `grim -g` на нескольких экранах.
+  - В `Displays` настройках пока есть только scale; нет настройки позиции мониторов (`x, y`), разрешения/частоты (`mode`), поворота (`transform`) и отключения выходов.
+- **Лаунчер и системный трей**:
+  - В `LauncherOverlay.qml` не отображаются иконки приложений (`modelData.icon` парсится в `AppLauncherService`, но не рендерится в QML).
+  - `TrayWidget.qml` рисует первые 2 буквы названия сервиса вместо реальной иконки (`IconName` / `IconPixmap` из SNI), нет контекстного меню (`DBusMenu`).
+- **Оконный менеджер и правила окон**:
+  - Нет правил окон (`window rules`: авто-floating для диалогов/pavucontrol/etc., привязка к воркспейсу).
+  - Нельзя редактировать шорткаты переключения/переноса воркспейсов `1..9` и модификатор перетаскивания из UI (`setupSeatBindings` пока прибивает `Super+1..9` и `Super+LMB/RMB`).
+  - Отсутствует ресайз/свап мастер-зоны с клавиатуры (`dwindleSplitRatio` не меняется хоткеями) и циклирование фокуса (`Alt+Tab` / `next`/`prev`).
+  - Не реализованы мультимониторные шорткаты (`focus_output`, `move_to_output`).
+- **Надёжность и безопасность сервисов**:
+  - `WindowManager.cpp::spawnDetached` не собирает дочерние процессы (`SIGCHLD` / double-fork), при долгой работе копятся zombie-процессы.
+  - `NetworkService.cpp` и `BluetoothService.cpp` выполняют синхронные `QDBusInterface::call(...)` в UI-потоке (особенно `findSavedConnectionForSsid` в цикле при сканировании Wi-Fi).
+  - `IpcServer.cpp::broadcastState` не имеет буфера доотправки при частичном `send()` / `EAGAIN`.
+  - `LockscreenService.cpp` хардкодит PAM-сервис `"system-auth"` и не зануляет `passBytes` после `pam_authenticate`.
+  - `Theme.cpp` использует `QFileSystemWatcher` без дебаунса — быстрая перезапись `config.json` может читаться в момент неполной записи.
+- **Тесты и упаковка**:
+  - Нет автоматических unit/integration-тестов в CMake (`CTest`).
+  - В `packaging/PKGBUILD` указан устаревший `url="https://github.com/fred/lightwm"`.
+
+---
+
+## 5. Костыли, известные грабли и ограничения
+
+1. **Ограничения River 0.5.1 (композитор)**:
+   - В River 0.5.1 **нет** протокола композиторного блюра под сторонними окнами (`ext_background_effect` и т.п. отсутствуют). Поэтому Gaussian blur реализован **только для панелей/оверлеев `lightwm-shell`** (через `zwlr_screencopy_manager_v1` + `MultiEffect`), а не под прозрачными окнами Kitty/Firefox.
+   - В River 0.5.1 **нет** шейдерного скругления углов клиентских окон (`wlr_scene` рисует прямоугольники). Класс `CornerDecorations` пытался рисовать поверх углов непрозрачные патчи цвета `m_palette.background` — на обоях и перекрывающихся окнах это давало **«чёрные дыры»** на углах. Вызов `CornerDecorations` в `WindowManager::onRenderStart()` отключён; файлы `CornerDecorations.*` пока лежат как legacy.
+   - River `river_window_v1_fullscreen` **не** сообщает приложению о полноэкранном режиме сам по себе — **обязательно** вызывать пару `river_window_v1_fullscreen` + `river_window_v1_inform_fullscreen` (и `exit_fullscreen` + `inform_not_fullscreen`), иначе терминалы (`kitty`/`foot`) подгоняют размер под ячейки и оставляют чёрные полосы снизу и справа.
+2. **Qt 6 Quick `MultiEffect` + `Image` (`ThemeSurface.qml`)**:
+   - Нельзя скрывать `backdropLayer` с динамическим `Image` через `visible: false; layer.enabled: true` — Qt Quick не обновляет/не рендерит динамически активируемый `Image` внутри невидимого дерева, и вместо блюра остаётся только полупрозрачная заливка.
+   - Обязателен паттерн: `backdropLayer { visible: root.blurActive }` + `ShaderEffectSource { hideSource: true; live: true; visible: false }` + явное упоминание `Backdrop.revision` в биндинге `hasLiveBackdrop`.
+3. **Заголовок `river-xkb-bindings-v1`**:
+   - В `river-xkb-bindings-v1.xml` аргумент события называется `new`, что конфликтует с C++. В `WindowManager.cpp` вокруг `#include "river-xkb-bindings-v1-client-protocol.h"` используется `#define new river_new_modifiers` / `#undef new`.
+4. **Workaround запуска River (`packaging/lightwm-session`)**:
+   - В начале `lightwm-session` делается `unset XDG_ACTIVATION_TOKEN XKB_DEFAULT_LAYOUT ... QT_WAYLAND_RECONNECT` из-за краша `std.os.environ` в River 0.5.x при сбросе переменных DM/wlroots.
+5. **Жесты тачпада (`TouchpadGestures.cpp`)**:
+   - Открывает `/dev/input/event*` напрямую через `libinput` (требует udev-правила `packaging/71-lightwm-touchpad.rules` / прав `input`), хотя в River 0.5.1 уже появился нативный протокол `river_touch_gestures_v1`.
+6. **`.desktop` файлы и RPM `%check`**:
+   - `packaging/lightwm.desktop` использует `DesktopNames=lightwm`, а `lightwm-settings.desktop` — `OnlyShowIn=lightwm;`, на что `desktop-file-validate` ругается. Не добавлять `desktop-file-validate` в `%check` `lightwm.spec` без правки самих `.desktop`.
+7. **COPR `make_srpm` chroot**:
+   - В минимальном chroot для `make_srpm` **нет `git`**. В `.copr/Makefile` обязателен фолбэк на `tar` и `Source0: %{name}-%{version}.tar.gz` в `lightwm.spec`, чтобы `rpmbuild -bs` не пытался качать несуществующий тег с GitHub.
+8. **Мусор в старом `wm.log` / коде**:
+   - В `WindowManager.cpp` и `wm.log` встречаются рудименты от первичной генерации (например, вызов `ag_unlocker` в старых логах запуска). Не ориентироваться на старые логи как на часть архитектуры.
+
+---
+
+## 6. Что трогать НЕ надо
+
+- **Не завершай `lightwm-wm` в живой пользовательской сессии** (например, при тестировании): в `packaging/lightwm-init` `wait "$WM_PID"` тут же завершит всю Wayland-сессию и выкинет пользователя на экран входа.
+- **Не возвращай** непрозрачные накладки `CornerDecorations` поверх окон.
+- **Не удаляй** `unset ...` в `packaging/lightwm-session`.
+- **Не удаляй** vendored протоколы из `protocols/` (`wlr-output-management-unstable-v1.xml`, `wlr-screencopy-unstable-v1.xml`) — они избавляют сборку от внешней зависимости `wlr-protocols`.
+- **Не перезаписывай целиком** `~/.config/gtk-3.0/settings.ini`, `~/.config/gtk-4.0/settings.ini`, `~/.config/kdeglobals`, `qt6ct.conf` — используй точечное обновление ключей `updateIniKeys` в `ToolkitTheme.cpp`.
+- **Не меняй** архитектуру и чужой код целиком без явной просьбы пользователя — вноси минимальные локальные изменения.
+
+---
+
+## 7. Сборка, проверка и публикация
+
+- **Локальная сборка:**
+  ```bash
+  cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+  ```
+- **Установка в систему (после сборки, если пользователь тестирует на этой машине):**
+  ```bash
+  sudo cmake --install build
+  ```
+- **Публикация в GitHub и Fedora COPR:**
+  - Пушить в `origin main` (`https://github.com/uniix-cat/lightwm.git`).
+  - Запуск сборки COPR: `copr-cli build-package lightwm --name lightwm --nowait`.
