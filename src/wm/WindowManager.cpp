@@ -639,6 +639,10 @@ WindowManager::~WindowManager() {
     for (auto& win : m_windows) {
         if (win->cornerFracScale) wp_fractional_scale_v1_destroy(win->cornerFracScale);
         for (int i = 0; i < 4; ++i) {
+            if (win->cornerBuf[i]) {
+                m_corners.retireBuffer(win->cornerBuf[i]);
+                win->cornerBuf[i] = nullptr;
+            }
             if (win->cornerViewport[i]) wp_viewport_destroy(win->cornerViewport[i]);
             if (win->cornerDec[i]) river_decoration_v1_destroy(win->cornerDec[i]);
             if (win->cornerSurf[i]) wl_surface_destroy(win->cornerSurf[i]);
@@ -707,7 +711,12 @@ bool WindowManager::init(const std::string& ipcSocketPath) {
     }
 
     m_corners.init(m_compositor, m_shm);
-    m_corners.rebuild(m_config.cornerRadius, m_config.borderWidth, m_palette);
+    m_corners.rebuild(
+        m_config.cornerRadius,
+        m_config.borderWidth,
+        m_palette,
+        m_config.wallpaperPath,
+        m_config.wallpaperMode);
 
     return true;
 }
@@ -947,6 +956,10 @@ void WindowManager::onWindowClosed(WindowState* win) {
         win->cornerFracScale = nullptr;
     }
     for (int i = 0; i < 4; ++i) {
+        if (win->cornerBuf[i]) {
+            m_corners.retireBuffer(win->cornerBuf[i]);
+            win->cornerBuf[i] = nullptr;
+        }
         if (win->cornerViewport[i]) {
             wp_viewport_destroy(win->cornerViewport[i]);
             win->cornerViewport[i] = nullptr;
@@ -1364,9 +1377,137 @@ void WindowManager::onRenderStart() {
                     win->fullscreen ? 0 : m_config.borderWidth,
                     bc.r, bc.g, bc.b, bc.a);
 
-                // Clean up any legacy corner overlays (River 0.5 lacks rounded window clipping,
-                // and opaque corner caps produce black artifacts over wallpapers/windows).
-                if (win->cornerMapped) {
+                // Wallpaper-sampled rounded corner overlays above the window & borders.
+                // River 0.5 lacks rounded window clipping shaders, so each corner cap fills
+                // its outer triangle with the exact wallpaper pixels underneath (avoiding "black holes").
+                // Overlapping floating windows fall back cleanly to straight borders to avoid
+                // stamping wallpaper pixels over windows below.
+                const int S = m_corners.patchSize();
+                const int bw = m_corners.borderWidth();
+                const int w = win->currentW;
+                const int h = win->currentH;
+                const int offsets[4][2] = {
+                    {-bw, -bw},
+                    {w + bw - S, -bw},
+                    {-bw, h + bw - S},
+                    {w + bw - S, h + bw - S},
+                };
+
+                bool floatingOverlapsLower = false;
+                if (win->floating && m_corners.isReady() && w > 0 && h > 0) {
+                    auto rectsIntersect = [](int ax, int ay, int aw, int ah, int bx, int by, int bw2, int bh2) {
+                        return ax < (bx + bw2) && (ax + aw) > bx && ay < (by + bh2) && (ay + ah) > by;
+                    };
+                    size_t winIdx = 0;
+                    for (size_t idx = 0; idx < m_windows.size(); ++idx) {
+                        if (m_windows[idx].get() == win.get()) {
+                            winIdx = idx;
+                            break;
+                        }
+                    }
+                    for (size_t idx = 0; idx < m_windows.size() && !floatingOverlapsLower; ++idx) {
+                        const auto& other = m_windows[idx];
+                        if (other.get() == win.get()) continue;
+                        if (other->outputId != out->id || other->workspace != out->activeWorkspace) continue;
+                        if (other->fullscreen) continue;
+                        const bool otherBelow =
+                            !other->floating ||
+                            (other->id != m_focusedWindowId && (win->id == m_focusedWindowId || idx < winIdx));
+                        if (!otherBelow) continue;
+
+                        const Rect& orr = other->floating ? other->floatRect : other->tiledRect;
+                        const int ox = orr.x - bw;
+                        const int oy = orr.y - bw;
+                        const int ow = (other->currentW > 0 ? other->currentW : orr.width) + 2 * bw;
+                        const int oh = (other->currentH > 0 ? other->currentH : orr.height) + 2 * bw;
+                        for (int i = 0; i < 4; ++i) {
+                            if (rectsIntersect(drawX + offsets[i][0], drawY + offsets[i][1], S, S, ox, oy, ow, oh)) {
+                                floatingOverlapsLower = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                const bool showCorners = m_corners.isReady() && !win->fullscreen &&
+                                         !win->animActive && !win->closingAnim && !win->pendingClose &&
+                                         !floatingOverlapsLower &&
+                                         w >= 2 * S && h >= 2 * S &&
+                                         out->fullRect.width > 0 && out->fullRect.height > 0;
+                if (showCorners) {
+                    const uint32_t scale120 = win->cornerScale120 ? win->cornerScale120 : 120u;
+                    const int P = m_corners.pixelSize(scale120);
+                    const int relX = drawX - out->fullRect.x;
+                    const int relY = drawY - out->fullRect.y;
+                    const int outW = out->fullRect.width;
+                    const int outH = out->fullRect.height;
+                    const bool needsBuffers = !win->cornerMapped ||
+                                              win->cornerActive != isFocused ||
+                                              win->cornerVersion != m_corners.version() ||
+                                              win->cornerLastScale120 != scale120 ||
+                                              win->cornerLastRelX != relX ||
+                                              win->cornerLastRelY != relY ||
+                                              win->cornerLastW != w ||
+                                              win->cornerLastH != h ||
+                                              win->cornerLastOutW != outW ||
+                                              win->cornerLastOutH != outH;
+
+                    for (int i = 0; i < 4; ++i) {
+                        if (!win->cornerSurf[i]) {
+                            win->cornerSurf[i] = m_corners.createClickThroughSurface();
+                            if (win->cornerSurf[i]) {
+                                win->cornerDec[i] = river_window_v1_get_decoration_above(
+                                    win->wl, win->cornerSurf[i]);
+                                if (m_viewporter) {
+                                    win->cornerViewport[i] = wp_viewporter_get_viewport(
+                                        m_viewporter, win->cornerSurf[i]);
+                                }
+                                if (i == 0 && m_fractionalScaleMgr) {
+                                    win->cornerFracScale = wp_fractional_scale_manager_v1_get_fractional_scale(
+                                        m_fractionalScaleMgr, win->cornerSurf[0]);
+                                    wp_fractional_scale_v1_add_listener(
+                                        win->cornerFracScale, &kCornerScaleListener, win.get());
+                                }
+                            }
+                        }
+                        if (!win->cornerDec[i] || !win->cornerSurf[i]) continue;
+
+                        river_decoration_v1_set_offset(win->cornerDec[i], offsets[i][0], offsets[i][1]);
+                        if (needsBuffers) {
+                            CornerBufferSlot* nextBuf = m_corners.createWindowCornerBuffer(
+                                i,
+                                isFocused,
+                                scale120,
+                                relX + offsets[i][0],
+                                relY + offsets[i][1],
+                                outW,
+                                outH);
+                            if (nextBuf) {
+                                if (win->cornerViewport[i]) {
+                                    wp_viewport_set_destination(win->cornerViewport[i], S, S);
+                                }
+                                wl_surface_attach(win->cornerSurf[i], m_corners.slotBuffer(nextBuf), 0, 0);
+                                wl_surface_damage_buffer(win->cornerSurf[i], 0, 0, P, P);
+                                river_decoration_v1_sync_next_commit(win->cornerDec[i]);
+                                wl_surface_commit(win->cornerSurf[i]);
+                                if (win->cornerBuf[i]) {
+                                    m_corners.retireBuffer(win->cornerBuf[i]);
+                                }
+                                win->cornerBuf[i] = nextBuf;
+                            }
+                        }
+                    }
+                    win->cornerMapped = true;
+                    win->cornerActive = isFocused;
+                    win->cornerVersion = m_corners.version();
+                    win->cornerLastScale120 = scale120;
+                    win->cornerLastRelX = relX;
+                    win->cornerLastRelY = relY;
+                    win->cornerLastW = w;
+                    win->cornerLastH = h;
+                    win->cornerLastOutW = outW;
+                    win->cornerLastOutH = outH;
+                } else if (win->cornerMapped) {
                     for (int i = 0; i < 4; ++i) {
                         if (win->cornerDec[i] && win->cornerSurf[i]) {
                             if (win->cornerViewport[i]) {
@@ -1375,6 +1516,10 @@ void WindowManager::onRenderStart() {
                             wl_surface_attach(win->cornerSurf[i], nullptr, 0, 0);
                             river_decoration_v1_sync_next_commit(win->cornerDec[i]);
                             wl_surface_commit(win->cornerSurf[i]);
+                        }
+                        if (win->cornerBuf[i]) {
+                            m_corners.retireBuffer(win->cornerBuf[i]);
+                            win->cornerBuf[i] = nullptr;
                         }
                     }
                     win->cornerMapped = false;
@@ -1628,7 +1773,12 @@ void WindowManager::reloadConfig() {
     m_config = ConfigStore::load();
     ToolkitTheme::applyToProcessEnvironment(m_config);
     m_palette = paletteForName(m_config.themeName);
-    m_corners.rebuild(m_config.cornerRadius, m_config.borderWidth, m_palette);
+    m_corners.rebuild(
+        m_config.cornerRadius,
+        m_config.borderWidth,
+        m_palette,
+        m_config.wallpaperPath,
+        m_config.wallpaperMode);
     if (m_outputScaleMgr) {
         m_outputScaleMgr->setDesiredScales(m_config.outputScales);
     }

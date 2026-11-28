@@ -164,7 +164,7 @@ ApplicationWindow {
 
                         RowLayout {
                             spacing: 12
-                            Text { text: "Shell Corner Radius: " + Settings.cornerRadius + "px"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Text { text: "Corner Radius: " + Settings.cornerRadius + "px"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
                             Slider {
                                 from: 0; to: 20; stepSize: 1; value: Settings.cornerRadius
                                 onMoved: Settings.cornerRadius = Math.round(value)

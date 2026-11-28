@@ -103,9 +103,16 @@ struct WindowState {
     wl_surface* cornerSurf[4]{};
     river_decoration_v1* cornerDec[4]{};
     wp_viewport* cornerViewport[4]{};
+    CornerBufferSlot* cornerBuf[4]{};
     wp_fractional_scale_v1* cornerFracScale = nullptr;
     uint32_t cornerScale120 = 120;
     uint32_t cornerLastScale120 = 0;
+    int cornerLastRelX = 0;
+    int cornerLastRelY = 0;
+    int cornerLastW = 0;
+    int cornerLastH = 0;
+    int cornerLastOutW = 0;
+    int cornerLastOutH = 0;
     bool cornerMapped = false;
     bool cornerActive = false;
     uint64_t cornerVersion = 0;

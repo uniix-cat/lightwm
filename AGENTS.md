@@ -35,7 +35,7 @@
    - `OutputScaleManager.hpp/.cpp` — управление дробным масштабированием мониторов через `zwlr_output_manager_v1` и передача списка выходов в IPC (`outputs`).
    - `TouchpadGestures.hpp/.cpp` — 3-пальцевые свайпы для переключения воркспейсов напрямую через `libinput` + `udev`.
    - `IpcServer.hpp/.cpp` — асинхронный newline-delimited JSON-сервер поверх `AF_UNIX`.
-   - `CornerDecorations.hpp/.cpp` — **legacy / не используется в рендере** (см. раздел «Костыли»).
+   - `CornerDecorations.hpp/.cpp` — сглаженные закруглённые углы и рамки окон через `river_decoration_v1` поверх окна с бесшовной подстановкой пикселей обоев/градиента (см. раздел «Костыли»).
 4. **`src/shell/` (`lightwm-shell`, executable, Qt6 Quick + `LayerShellQt`)**
    - `WmClient.hpp/.cpp` — IPC-клиент к `lightwm-wm`.
    - `services/`:
@@ -55,6 +55,7 @@
 
 - Сессия Wayland на базе `river` (`lightwm-session` -> `lightwm-init` -> `lightwm-wm` + `lightwm-shell`).
 - Dwindle BSP тайлинг, floating mode (`Super+V`), интерактивное перемещение/ресайз (`Super+LMB/RMB`), фокус по направлениям (`Super+H/J/K/L`), анимации окон.
+- Закругление углов окон (`cornerRadius` через `CornerDecorations` + `river_decoration_v1`) с сэмплированием активных обоев/градиента по координате угла для тайловых и неперекрывающих floating-окон.
 - Полноэкранный режим (`Super+F` и `fullscreen_requested`) с корректными `river_window_v1_inform_fullscreen` / `inform_not_fullscreen` и поднятием окна наверх (`place_top`).
 - Дробное масштабирование мониторов (`zwlr_output_manager_v1` + `OutputScaleManager` + `PassThrough` DPI в Qt6 + пресеты/слайдер в `Settings -> Displays`).
 - Управление темами **Qt и GTK** (`colorScheme`, `gtkTheme`, `qtPlatformTheme`, `qtStyle`, `iconTheme`, `cursorTheme`, `cursorSize`) с живым применением через `gsettings`, INI-файлы (`gtk-3.0`, `gtk-4.0`, `qt6ct`, `qt5ct`, `kdeglobals`, `~/.icons/default/index.theme`), `river_seat_v1_set_xcursor_theme` и обновлением окружения запускаемых приложений.
@@ -97,7 +98,7 @@
 
 1. **Ограничения River 0.5.1 (композитор)**:
    - В River 0.5.1 **нет** протокола композиторного блюра под сторонними окнами (`ext_background_effect` и т.п. отсутствуют). Поэтому Gaussian blur реализован **только для панелей/оверлеев `lightwm-shell`** (через `zwlr_screencopy_manager_v1` + `MultiEffect`), а не под прозрачными окнами Kitty/Firefox.
-   - В River 0.5.1 **нет** шейдерного скругления углов клиентских окон (`wlr_scene` рисует прямоугольники). Класс `CornerDecorations` пытался рисовать поверх углов непрозрачные патчи цвета `m_palette.background` — на обоях и перекрывающихся окнах это давало **«чёрные дыры»** на углах. Вызов `CornerDecorations` в `WindowManager::onRenderStart()` отключён; файлы `CornerDecorations.*` пока лежат как legacy.
+   - В River 0.5.1 **нет** шейдерного скругления углов клиентских окон (`wlr_scene` рисует прямоугольники). Закругление в `CornerDecorations` реализовано как костыль через 4 клик-прозрачных оверлея `river_decoration_v1` (`get_decoration_above`) с обрезкой/скруглением рамки и **попиксельной подстановкой обоев** (кэш `QImage` на каждый выход в `CornerDecorations::ensureOutputWallpaper`, с поддержкой `fill`/`fit`/`stretch`/`center` и фолбэк-градиента). Чтобы углы не рисовали куски обоев поверх чужих окон при наложении, для floating-окон с пересечением любого нижележащего окна накладки автоматически отключаются (`floatingOverlapsLower`). Буферы освобождаются безопасно через `wl_buffer.release` (`CornerBufferSlot`).
    - River `river_window_v1_fullscreen` **не** сообщает приложению о полноэкранном режиме сам по себе — **обязательно** вызывать пару `river_window_v1_fullscreen` + `river_window_v1_inform_fullscreen` (и `exit_fullscreen` + `inform_not_fullscreen`), иначе терминалы (`kitty`/`foot`) подгоняют размер под ячейки и оставляют чёрные полосы снизу и справа.
 2. **Qt 6 Quick `MultiEffect` + `Image` (`ThemeSurface.qml`)**:
    - Нельзя скрывать `backdropLayer` с динамическим `Image` через `visible: false; layer.enabled: true` — Qt Quick не обновляет/не рендерит динамически активируемый `Image` внутри невидимого дерева, и вместо блюра остаётся только полупрозрачная заливка.
@@ -120,7 +121,7 @@
 ## 6. Что трогать НЕ надо
 
 - **Не завершай `lightwm-wm` в живой пользовательской сессии** (например, при тестировании): в `packaging/lightwm-init` `wait "$WM_PID"` тут же завершит всю Wayland-сессию и выкинет пользователя на экран входа.
-- **Не возвращай** непрозрачные накладки `CornerDecorations` поверх окон.
+- **Не возвращай** однотонные непрозрачные накладки `CornerDecorations` поверх окон (внешняя маска должна сэмплировать обои / фон, а перекрывающие floating-окна — пропускать маскировку).
 - **Не удаляй** `unset ...` в `packaging/lightwm-session`.
 - **Не удаляй** vendored протоколы из `protocols/` (`wlr-output-management-unstable-v1.xml`, `wlr-screencopy-unstable-v1.xml`) — они избавляют сборку от внешней зависимости `wlr-protocols`.
 - **Не перезаписывай целиком** `~/.config/gtk-3.0/settings.ini`, `~/.config/gtk-4.0/settings.ini`, `~/.config/kdeglobals`, `qt6ct.conf` — используй точечное обновление ключей `updateIniKeys` в `ToolkitTheme.cpp`.

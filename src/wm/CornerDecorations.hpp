@@ -1,52 +1,66 @@
 #pragma once
 
 #include "core/Theme.hpp"
+#include <QImage>
+#include <QString>
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 struct wl_buffer;
 struct wl_compositor;
 struct wl_region;
 struct wl_shm;
-struct wl_shm_pool;
 struct wl_surface;
 
 namespace lightwm::wm {
 
-// Renders shared anti-aliased rounded corner overlay buffers for river_decoration_v1.
+struct CornerBufferSlot;
+
+// Renders per-window anti-aliased rounded corner overlay buffers for river_decoration_v1,
+// sampling the configured output wallpaper (or built-in gradient) seamlessly behind outer caps.
 class CornerDecorations {
 public:
     CornerDecorations() = default;
     ~CornerDecorations();
 
     void init(wl_compositor* compositor, wl_shm* shm);
-    void rebuild(int radius, int borderWidth, const ThemePalette& palette);
+    void rebuild(
+        int radius,
+        int borderWidth,
+        const ThemePalette& palette,
+        const QString& wallpaperPath,
+        const QString& wallpaperMode);
     void destroyBuffers();
 
     bool isReady() const { return m_compositor && m_shm && m_size > 0; }
+    int radius() const { return m_radius; }
     int patchSize() const { return m_size; }
     int pixelSize(uint32_t scale120 = 120) const;
     int borderWidth() const { return m_borderWidth; }
     uint64_t version() const { return m_version; }
 
     wl_surface* createClickThroughSurface() const;
-    wl_buffer* buffer(bool active, int cornerIndex, uint32_t scale120 = 120) const;
+
+    // Creates a corner overlay buffer for a specific window corner position relative to its output.
+    // Returns an opaque slot pointer whose wl_buffer is safely retired via retireBuffer().
+    CornerBufferSlot* createWindowCornerBuffer(
+        int cornerIndex,
+        bool active,
+        uint32_t scale120,
+        int relPatchX,
+        int relPatchY,
+        int outLogW,
+        int outLogH);
+    wl_buffer* slotBuffer(const CornerBufferSlot* slot) const;
+    void retireBuffer(CornerBufferSlot* slot);
+
+    // Called from wl_buffer.release callback
+    void onBufferReleased(CornerBufferSlot* slot);
 
 private:
-    struct ScaleBuffers {
-        int pixelSize = 0;
-        // [0 = inactive, 1 = active][0 = TL, 1 = TR, 2 = BL, 3 = BR]
-        wl_buffer* buffers[2][4]{};
-    };
-
-    const ScaleBuffers& ensureScale(uint32_t scale120) const;
-    wl_buffer* createCornerBuffer(
-        int cornerIndex,
-        int radius,
-        int borderWidth,
-        int pixelSize,
-        const QColor& borderCol,
-        const QColor& outerMaskCol) const;
+    const QImage& ensureOutputWallpaper(int outLogW, int outLogH, uint32_t scale120);
+    void destroySlot(CornerBufferSlot* slot);
 
     wl_compositor* m_compositor = nullptr;
     wl_shm* m_shm = nullptr;
@@ -56,8 +70,24 @@ private:
     int m_borderWidth = 0;
     uint64_t m_version = 0;
     ThemePalette m_palette;
+    QString m_wallpaperPath;
+    QString m_wallpaperMode = QStringLiteral("fill");
 
-    mutable std::unordered_map<uint32_t, ScaleBuffers> m_scaleCache;
+    QString m_loadedSourcePath;
+    qint64 m_loadedSourceMtimeMs = -1;
+    qint64 m_loadedSourceSize = -1;
+    QImage m_sourceImage;
+
+    // Keyed by packed (outPxW, outPxH, outLogW, outLogH) hash or simple vector of small entries
+    struct OutputWallpaperEntry {
+        int outLogW = 0;
+        int outLogH = 0;
+        int outPxW = 0;
+        int outPxH = 0;
+        QImage image; // Format_RGB32
+    };
+    std::vector<OutputWallpaperEntry> m_outputWallpapers;
+    std::vector<CornerBufferSlot*> m_liveSlots;
 };
 
 } // namespace lightwm::wm
