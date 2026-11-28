@@ -39,10 +39,21 @@ void InputController::shutdown() {
     m_cursorButtonListener.detach();
     m_cursorAxisListener.detach();
     m_cursorFrameListener.detach();
+    m_swipeBeginListener.detach();
+    m_swipeUpdateListener.detach();
+    m_swipeEndListener.detach();
+    m_pinchBeginListener.detach();
+    m_pinchUpdateListener.detach();
+    m_pinchEndListener.detach();
+    m_holdBeginListener.detach();
+    m_holdEndListener.detach();
     m_requestSetCursorListener.detach();
     m_requestSetSelectionListener.detach();
     m_keyboards.clear();
+    m_pointers.clear();
     m_exclusiveSurface = nullptr;
+    m_pointerGestures = nullptr;
+    m_wsSwipeActive = false;
 
     if (m_xcursorMgr) {
         wlr_xcursor_manager_destroy(m_xcursorMgr);
@@ -58,6 +69,10 @@ void InputController::shutdown() {
     }
 }
 
+bool InputController::hasExclusiveFocus() const {
+    return m_exclusiveSurface != nullptr || (m_server && m_server->sessionLock().isLocked());
+}
+
 bool InputController::init(
     Server* server,
     wl_display* display,
@@ -71,6 +86,7 @@ bool InputController::init(
     m_cursor = wlr_cursor_create();
     if (!m_seat || !m_cursor) return false;
 
+    m_pointerGestures = wlr_pointer_gestures_v1_create(display);
     wlr_cursor_attach_output_layout(m_cursor, layout);
 
     const std::string cTheme = m_config.cursorTheme.toStdString();
@@ -106,16 +122,20 @@ bool InputController::init(
             return;
         }
 
+        if (m_server->sessionLock().isLocked()) {
+            double sx = 0.0, sy = 0.0;
+            if (wlr_surface* lockSurf = m_server->sessionLock().surfaceAt(m_cursor->x, m_cursor->y, &sx, &sy)) {
+                focusSurface(lockSurf);
+                wlr_seat_pointer_notify_button(m_seat, ev->time_msec, ev->button, ev->state);
+            }
+            return;
+        }
+
         double sx = 0.0, sy = 0.0;
         bool layerAcceptsKb = false;
         if (wlr_surface* topSurf = m_server->layers().surfaceAt(
                 m_cursor->x, m_cursor->y, true, &sx, &sy, &layerAcceptsKb)) {
-            if (layerAcceptsKb) {
-                if (wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat)) {
-                    wlr_seat_keyboard_notify_enter(
-                        m_seat, topSurf, kb->keycodes, kb->num_keycodes, &kb->modifiers);
-                }
-            }
+            if (layerAcceptsKb) focusSurface(topSurf);
             wlr_seat_pointer_notify_button(m_seat, ev->time_msec, ev->button, ev->state);
             return;
         }
@@ -152,6 +172,76 @@ bool InputController::init(
         wlr_seat_pointer_notify_frame(m_seat);
     });
 
+    // Touchpad gestures: 3-finger horizontal swipes animate workspace switching interactively;
+    // all other gestures pass through to clients via zwp_pointer_gestures_v1.
+    m_swipeBeginListener.attach(&m_cursor->events.swipe_begin, [this](void* data) {
+        auto* ev = static_cast<wlr_pointer_swipe_begin_event*>(data);
+        if (ev->fingers == 3 && !hasExclusiveFocus()) {
+            m_wsSwipeActive = true;
+            m_swipeDx = 0.0;
+            m_swipeDy = 0.0;
+            m_server->workspaces().beginSwipeGesture(m_cursor->x, m_cursor->y);
+            return;
+        }
+        if (m_pointerGestures) {
+            wlr_pointer_gestures_v1_send_swipe_begin(m_pointerGestures, m_seat, ev->time_msec, ev->fingers);
+        }
+    });
+
+    m_swipeUpdateListener.attach(&m_cursor->events.swipe_update, [this](void* data) {
+        auto* ev = static_cast<wlr_pointer_swipe_update_event*>(data);
+        if (m_wsSwipeActive) {
+            m_swipeDx += ev->dx;
+            m_swipeDy += ev->dy;
+            m_server->workspaces().updateSwipeGesture(m_swipeDx, m_swipeDy);
+            return;
+        }
+        if (m_pointerGestures) {
+            wlr_pointer_gestures_v1_send_swipe_update(m_pointerGestures, m_seat, ev->time_msec, ev->dx, ev->dy);
+        }
+    });
+
+    m_swipeEndListener.attach(&m_cursor->events.swipe_end, [this](void* data) {
+        auto* ev = static_cast<wlr_pointer_swipe_end_event*>(data);
+        if (m_wsSwipeActive) {
+            m_wsSwipeActive = false;
+            m_server->workspaces().endSwipeGesture(ev->cancelled, m_seat, hasExclusiveFocus());
+            m_swipeDx = 0.0;
+            m_swipeDy = 0.0;
+            return;
+        }
+        if (m_pointerGestures) {
+            wlr_pointer_gestures_v1_send_swipe_end(m_pointerGestures, m_seat, ev->time_msec, ev->cancelled);
+        }
+    });
+
+    m_pinchBeginListener.attach(&m_cursor->events.pinch_begin, [this](void* data) {
+        if (!m_pointerGestures) return;
+        auto* ev = static_cast<wlr_pointer_pinch_begin_event*>(data);
+        wlr_pointer_gestures_v1_send_pinch_begin(m_pointerGestures, m_seat, ev->time_msec, ev->fingers);
+    });
+    m_pinchUpdateListener.attach(&m_cursor->events.pinch_update, [this](void* data) {
+        if (!m_pointerGestures) return;
+        auto* ev = static_cast<wlr_pointer_pinch_update_event*>(data);
+        wlr_pointer_gestures_v1_send_pinch_update(
+            m_pointerGestures, m_seat, ev->time_msec, ev->dx, ev->dy, ev->scale, ev->rotation);
+    });
+    m_pinchEndListener.attach(&m_cursor->events.pinch_end, [this](void* data) {
+        if (!m_pointerGestures) return;
+        auto* ev = static_cast<wlr_pointer_pinch_end_event*>(data);
+        wlr_pointer_gestures_v1_send_pinch_end(m_pointerGestures, m_seat, ev->time_msec, ev->cancelled);
+    });
+    m_holdBeginListener.attach(&m_cursor->events.hold_begin, [this](void* data) {
+        if (!m_pointerGestures) return;
+        auto* ev = static_cast<wlr_pointer_hold_begin_event*>(data);
+        wlr_pointer_gestures_v1_send_hold_begin(m_pointerGestures, m_seat, ev->time_msec, ev->fingers);
+    });
+    m_holdEndListener.attach(&m_cursor->events.hold_end, [this](void* data) {
+        if (!m_pointerGestures) return;
+        auto* ev = static_cast<wlr_pointer_hold_end_event*>(data);
+        wlr_pointer_gestures_v1_send_hold_end(m_pointerGestures, m_seat, ev->time_msec, ev->cancelled);
+    });
+
     m_requestSetCursorListener.attach(&m_seat->events.request_set_cursor, [this](void* data) {
         auto* ev = static_cast<wlr_seat_pointer_request_set_cursor_event*>(data);
         if (m_seat->pointer_state.focused_client == ev->seat_client) {
@@ -172,6 +262,9 @@ void InputController::applyConfig(const ConfigData& config) {
     for (auto& kbd : m_keyboards) {
         applyKeyboardKeymap(kbd->wl);
     }
+    for (auto& ptr : m_pointers) {
+        applyLibinputConfig(ptr->dev);
+    }
     const std::string cTheme = m_config.cursorTheme.toStdString();
     const uint32_t cSize = static_cast<uint32_t>(std::clamp(m_config.cursorSize, 12, 96));
     if (m_xcursorMgr) {
@@ -180,14 +273,19 @@ void InputController::applyConfig(const ConfigData& config) {
     m_xcursorMgr = wlr_xcursor_manager_create(cTheme.empty() ? nullptr : cTheme.c_str(), cSize);
 }
 
+void InputController::focusSurface(wlr_surface* surface) {
+    if (!m_seat || !surface) return;
+    if (wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat)) {
+        wlr_seat_keyboard_notify_enter(m_seat, surface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
+    }
+}
+
 void InputController::setExclusiveLayerSurface(wlr_surface* surface) {
     if (m_exclusiveSurface == surface) return;
     m_exclusiveSurface = surface;
+    if (m_server && m_server->sessionLock().isLocked()) return;
     if (m_exclusiveSurface) {
-        if (wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat)) {
-            wlr_seat_keyboard_notify_enter(
-                m_seat, m_exclusiveSurface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
-        }
+        focusSurface(m_exclusiveSurface);
     } else if (CompositorOutput* out = m_server->outputs().primaryOutput()) {
         m_server->workspaces().ensureValidFocus(out, m_seat, false);
     }
@@ -208,6 +306,23 @@ void InputController::onNewInput(wlr_input_device* dev) {
     uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
     if (!m_keyboards.empty()) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
     wlr_seat_set_capabilities(m_seat, caps);
+}
+
+void InputController::applyLibinputConfig(wlr_input_device* dev) {
+    if (!dev || !wlr_input_device_is_libinput(dev)) return;
+    libinput_device* ldev = wlr_libinput_get_device_handle(dev);
+    if (!ldev) return;
+
+    if (libinput_device_config_tap_get_finger_count(ldev) > 0) {
+        libinput_device_config_tap_set_enabled(
+            ldev, m_config.tapToClick ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+    }
+    if (libinput_device_config_scroll_has_natural_scroll(ldev)) {
+        libinput_device_config_scroll_set_natural_scroll_enabled(ldev, m_config.naturalScroll ? 1 : 0);
+    }
+    if (libinput_device_config_accel_is_available(ldev)) {
+        libinput_device_config_accel_set_speed(ldev, std::clamp(m_config.pointerSpeed, -1.0, 1.0));
+    }
 }
 
 void InputController::applyKeyboardKeymap(wlr_keyboard* kb) {
@@ -264,7 +379,8 @@ void InputController::setupKeyboard(wlr_input_device* dev) {
         wlr_seat_set_keyboard(m_seat, kb);
 
         bool handled = false;
-        if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED && kb->xkb_state) {
+        if (!m_server->sessionLock().isLocked() &&
+            ev->state == WL_KEYBOARD_KEY_STATE_PRESSED && kb->xkb_state) {
             const xkb_keycode_t keycode = ev->keycode + 8;
             const xkb_keysym_t* syms = nullptr;
             const int nsyms = xkb_state_key_get_syms(kb->xkb_state, keycode, &syms);
@@ -299,6 +415,19 @@ void InputController::setupKeyboard(wlr_input_device* dev) {
 
 void InputController::setupPointer(wlr_input_device* dev) {
     wlr_cursor_attach_input_device(m_cursor, dev);
+    applyLibinputConfig(dev);
+
+    auto ptr = std::make_unique<PointerDevice>();
+    ptr->dev = dev;
+    PointerDevice* raw = ptr.get();
+    ptr->destroyListener.attach(&dev->events.destroy, [this, raw](void*) {
+        raw->destroyListener.detach();
+        m_pointers.erase(
+            std::remove_if(m_pointers.begin(), m_pointers.end(),
+                           [raw](const auto& p) { return p.get() == raw; }),
+            m_pointers.end());
+    });
+    m_pointers.push_back(std::move(ptr));
 }
 
 bool InputController::dispatchAction(const QString& action, const QString& command) {
@@ -383,6 +512,19 @@ bool InputController::handleShortcut(uint32_t mods, xkb_keysym_t sym) {
 }
 
 void InputController::processCursorMotion(uint32_t timeMsec) {
+    if (m_server->sessionLock().isLocked()) {
+        double sx = 0.0, sy = 0.0;
+        wlr_surface* lockSurf = m_server->sessionLock().surfaceAt(m_cursor->x, m_cursor->y, &sx, &sy);
+        if (!lockSurf) {
+            wlr_cursor_set_xcursor(m_cursor, m_xcursorMgr, "default");
+            wlr_seat_pointer_notify_clear_focus(m_seat);
+            return;
+        }
+        wlr_seat_pointer_notify_enter(m_seat, lockSurf, sx, sy);
+        wlr_seat_pointer_notify_motion(m_seat, timeMsec, sx, sy);
+        return;
+    }
+
     auto& ws = m_server->workspaces();
     if (ws.hasInteractiveOp()) {
         ws.updateInteractiveOp(m_cursor->x, m_cursor->y);

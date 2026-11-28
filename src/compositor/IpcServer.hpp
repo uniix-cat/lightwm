@@ -7,7 +7,7 @@
 
 struct pollfd;
 
-namespace lightwm::wm {
+namespace lightwm::comp {
 
 class IpcServer {
 public:
@@ -46,4 +46,4 @@ private:
     QJsonObject m_lastState;
 };
 
-} // namespace lightwm::wm
+} // namespace lightwm::comp

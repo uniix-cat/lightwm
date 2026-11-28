@@ -1,13 +1,6 @@
-set(RIVER_PROTOCOLS_DIR "/usr/share/river-protocols/stable")
 set(WAYLAND_PROTOCOLS_DIR "/usr/share/wayland-protocols")
 
 set(LIGHTWM_PROTOCOL_XMLS
-    "${RIVER_PROTOCOLS_DIR}/river-window-management-v1.xml"
-    "${RIVER_PROTOCOLS_DIR}/river-layer-shell-v1.xml"
-    "${RIVER_PROTOCOLS_DIR}/river-xkb-bindings-v1.xml"
-    "${RIVER_PROTOCOLS_DIR}/river-xkb-config-v1.xml"
-    "${RIVER_PROTOCOLS_DIR}/river-input-management-v1.xml"
-    "${RIVER_PROTOCOLS_DIR}/river-libinput-config-v1.xml"
     "${WAYLAND_PROTOCOLS_DIR}/staging/ext-session-lock/ext-session-lock-v1.xml"
     "${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml"
     "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml"

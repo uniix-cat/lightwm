@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=LightWM
-Comment=Out-of-the-box Wayland desktop built on River
+Comment=Out-of-the-box Wayland desktop environment powered by lightwm-compositor and Qt 6 Quick
 Exec=lightwm-session
 Type=Application
 DesktopNames=lightwm
-Keywords=wayland;wm;tiling;river;
+Keywords=wayland;compositor;tiling;lightwm;

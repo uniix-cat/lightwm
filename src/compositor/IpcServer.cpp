@@ -1,4 +1,4 @@
-#include "wm/IpcServer.hpp"
+#include "compositor/IpcServer.hpp"
 
 #include <QJsonDocument>
 #include <cerrno>
@@ -9,7 +9,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-namespace lightwm::wm {
+namespace lightwm::comp {
 
 namespace {
 
@@ -207,4 +207,4 @@ void IpcServer::broadcastState(const QJsonObject& state) {
     }
 }
 
-} // namespace lightwm::wm
+} // namespace lightwm::comp

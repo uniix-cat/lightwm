@@ -9,11 +9,58 @@ namespace lightwm::comp {
 
 namespace {
 
-wm::Rect boxToRect(const wlr_box& b) {
-    return wm::Rect{b.x, b.y, b.width, b.height};
+Rect boxToRect(const wlr_box& b) {
+    return Rect{b.x, b.y, b.width, b.height};
+}
+
+bool shouldFloatX11(const wlr_xwayland_surface* xs) {
+    if (!xs) return false;
+    if (xs->parent || xs->modal) return true;
+    if (wlr_xwayland_surface_has_window_type(xs, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG) ||
+        wlr_xwayland_surface_has_window_type(xs, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY) ||
+        wlr_xwayland_surface_has_window_type(xs, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR) ||
+        wlr_xwayland_surface_has_window_type(xs, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH)) {
+        return true;
+    }
+    if (xs->size_hints &&
+        xs->size_hints->min_width > 0 && xs->size_hints->min_height > 0 &&
+        xs->size_hints->min_width == xs->size_hints->max_width &&
+        xs->size_hints->min_height == xs->size_hints->max_height) {
+        return true;
+    }
+    return false;
 }
 
 } // namespace
+
+wlr_surface* ToplevelView::surface() const {
+    if (xdgToplevel && xdgToplevel->base) return xdgToplevel->base->surface;
+    if (xsurface) return xsurface->surface;
+    return nullptr;
+}
+
+QString ToplevelView::titleString() const {
+    if (xdgToplevel && xdgToplevel->title) return QString::fromUtf8(xdgToplevel->title);
+    if (xsurface && xsurface->title) return QString::fromUtf8(xsurface->title);
+    return {};
+}
+
+QString ToplevelView::appIdString() const {
+    if (xdgToplevel && xdgToplevel->app_id) return QString::fromUtf8(xdgToplevel->app_id);
+    if (xsurface && xsurface->wlr_class) return QString::fromUtf8(xsurface->wlr_class);
+    return {};
+}
+
+wlr_box ToplevelView::contentGeometry(const Rect& fallback) const {
+    if (xdgToplevel && xdgToplevel->base && xdgToplevel->base->geometry.width > 0 &&
+        xdgToplevel->base->geometry.height > 0) {
+        return xdgToplevel->base->geometry;
+    }
+    if (xsurface && xsurface->width > 0 && xsurface->height > 0) {
+        return wlr_box{0, 0, xsurface->width, xsurface->height};
+    }
+    return wlr_box{0, 0, fallback.width, fallback.height};
+}
 
 WorkspaceManager::~WorkspaceManager() {
     shutdown();
@@ -23,6 +70,8 @@ void WorkspaceManager::shutdown() {
     m_focused = nullptr;
     m_opView = nullptr;
     m_interactiveOp = InteractiveOp::None;
+    m_swipeOutput = nullptr;
+    m_transitions.clear();
     m_windows.clear();
 }
 
@@ -61,6 +110,45 @@ void WorkspaceManager::setSceneBordersEnabled(bool enabled) {
             applyGeometryAndBorders(w.get(), activeRectFor(w.get(), out));
         }
     }
+}
+
+void WorkspaceManager::removeView(ToplevelView* raw, wlr_seat* seat) {
+    raw->mapListener.detach();
+    raw->unmapListener.detach();
+    raw->commitListener.detach();
+    raw->surfaceDestroyListener.detach();
+    raw->destroyListener.detach();
+    raw->associateListener.detach();
+    raw->dissociateListener.detach();
+    raw->sceneDestroyListener.detach();
+    raw->setTitleListener.detach();
+    raw->setAppIdListener.detach();
+    raw->requestConfigureListener.detach();
+    raw->requestMoveListener.detach();
+    raw->requestResizeListener.detach();
+    raw->requestMaximizeListener.detach();
+    raw->requestFullscreenListener.detach();
+    raw->requestActivateListener.detach();
+
+    wlr_output* wlOut = raw->output;
+    if (m_opView == raw) endInteractiveOp();
+    if (m_focused == raw) m_focused = nullptr;
+
+    if (raw->rootTree) {
+        wlr_scene_node_destroy(&raw->rootTree->node);
+        raw->rootTree = nullptr;
+        raw->surfaceTree = nullptr;
+    }
+    m_windows.erase(
+        std::remove_if(m_windows.begin(), m_windows.end(),
+                       [raw](const auto& p) { return p.get() == raw; }),
+        m_windows.end());
+
+    if (CompositorOutput* out = m_outputs->findByWlr(wlOut)) {
+        relayoutOutput(out);
+        ensureValidFocus(out, seat);
+    }
+    if (m_onStateChanged) m_onStateChanged();
 }
 
 void WorkspaceManager::addToplevel(
@@ -124,7 +212,7 @@ void WorkspaceManager::addToplevel(
                 const wlr_box geo = raw->xdgToplevel->base->geometry;
                 const int fw = geo.width > 64 ? geo.width : std::max(360, out->usableBox.width / 2);
                 const int fh = geo.height > 64 ? geo.height : std::max(260, out->usableBox.height / 2);
-                raw->floatRect = wm::Rect{
+                raw->floatRect = Rect{
                     out->usableBox.x + (out->usableBox.width - fw) / 2,
                     out->usableBox.y + (out->usableBox.height - fh) / 2,
                     fw,
@@ -207,53 +295,198 @@ void WorkspaceManager::addToplevel(
     });
 
     view->destroyListener.attach(&toplevel->events.destroy, [this, raw, seat](void*) {
-        raw->mapListener.detach();
-        raw->unmapListener.detach();
-        raw->commitListener.detach();
-        raw->surfaceDestroyListener.detach();
-        raw->destroyListener.detach();
-        raw->setTitleListener.detach();
-        raw->setAppIdListener.detach();
-        raw->requestMoveListener.detach();
-        raw->requestResizeListener.detach();
-        raw->requestMaximizeListener.detach();
-        raw->requestFullscreenListener.detach();
-
-        wlr_output* wlOut = raw->output;
-        if (m_opView == raw) endInteractiveOp();
-        if (m_focused == raw) m_focused = nullptr;
-
-        if (raw->rootTree) {
-            wlr_scene_node_destroy(&raw->rootTree->node);
-            raw->rootTree = nullptr;
-        }
-        m_windows.erase(
-            std::remove_if(m_windows.begin(), m_windows.end(),
-                           [raw](const auto& p) { return p.get() == raw; }),
-            m_windows.end());
-
-        if (CompositorOutput* out = m_outputs->findByWlr(wlOut)) {
-            relayoutOutput(out);
-            ensureValidFocus(out, seat);
-        }
-        if (m_onStateChanged) m_onStateChanged();
+        removeView(raw, seat);
     });
 
     m_windows.push_back(std::move(view));
 }
 
-wm::Rect WorkspaceManager::activeRectFor(const ToplevelView* view, const CompositorOutput* out) const {
+void WorkspaceManager::addXWaylandSurface(
+    wlr_xwayland_surface* xsurface,
+    wlr_seat* seat,
+    double cursorX,
+    double cursorY) {
+    if (!xsurface || !m_windowLayer) return;
+
+    auto view = std::make_unique<ToplevelView>();
+    view->mgr = this;
+    view->id = m_nextId++;
+    view->xsurface = xsurface;
+    view->rootTree = wlr_scene_tree_create(m_windowLayer);
+    view->rootTree->node.data = view.get();
+
+    const float initCol[4] = {0.25f, 0.28f, 0.30f, 1.0f};
+    for (int i = 0; i < 4; ++i) {
+        view->borders[i] = wlr_scene_rect_create(view->rootTree, 0, 0, initCol);
+    }
+
+    CompositorOutput* targetOut = m_outputs->outputAt(cursorX, cursorY);
+    if (!targetOut) targetOut = m_outputs->primaryOutput();
+    view->output = targetOut ? targetOut->wl : nullptr;
+    view->workspace = targetOut ? targetOut->activeWorkspace : 1;
+    view->floating = shouldFloatX11(xsurface);
+    view->fullscreen = xsurface->fullscreen;
+
+    ToplevelView* raw = view.get();
+
+    view->associateListener.attach(&xsurface->events.associate, [this, raw, seat](void*) {
+        if (!raw->xsurface || !raw->xsurface->surface || !raw->rootTree) return;
+        raw->surfaceTree = wlr_scene_subsurface_tree_create(raw->rootTree, raw->xsurface->surface);
+        if (raw->surfaceTree) {
+            raw->sceneDestroyListener.attach(&raw->surfaceTree->node.events.destroy, [raw](void*) {
+                raw->sceneDestroyListener.detach();
+                raw->surfaceTree = nullptr;
+            });
+        }
+
+        raw->commitListener.attach(&raw->xsurface->surface->events.commit, [this, raw](void*) {
+            if (raw->mapped) {
+                if (CompositorOutput* out = m_outputs->findByWlr(raw->output)) {
+                    applyGeometryAndBorders(raw, activeRectFor(raw, out));
+                    m_outputs->scheduleFrame(out->wl);
+                }
+            }
+        });
+
+        raw->mapListener.attach(&raw->xsurface->surface->events.map, [this, raw, seat](void*) {
+            raw->mapped = true;
+            raw->floating = shouldFloatX11(raw->xsurface) || raw->floating;
+            CompositorOutput* out = m_outputs->findByWlr(raw->output);
+            if (!out) out = m_outputs->primaryOutput();
+            if (out) {
+                raw->output = out->wl;
+                if (!raw->floatInitialized) {
+                    const int fw = raw->xsurface->width > 64 ? raw->xsurface->width
+                                                             : std::max(360, out->usableBox.width / 2);
+                    const int fh = raw->xsurface->height > 64 ? raw->xsurface->height
+                                                              : std::max(260, out->usableBox.height / 2);
+                    raw->floatRect = Rect{
+                        out->usableBox.x + (out->usableBox.width - fw) / 2,
+                        out->usableBox.y + (out->usableBox.height - fh) / 2,
+                        fw,
+                        fh,
+                    };
+                    raw->floatInitialized = true;
+                }
+                relayoutOutput(out);
+                if (raw->workspace == out->activeWorkspace) {
+                    focusToplevel(raw, seat);
+                }
+            }
+            if (m_onStateChanged) m_onStateChanged();
+        });
+
+        raw->unmapListener.attach(&raw->xsurface->surface->events.unmap, [this, raw, seat](void*) {
+            raw->mapped = false;
+            if (m_opView == raw) endInteractiveOp();
+            if (m_focused == raw) m_focused = nullptr;
+            if (CompositorOutput* out = m_outputs->findByWlr(raw->output)) {
+                relayoutOutput(out);
+                ensureValidFocus(out, seat);
+            }
+            if (m_onStateChanged) m_onStateChanged();
+        });
+    });
+
+    view->dissociateListener.attach(&xsurface->events.dissociate, [this, raw](void*) {
+        raw->mapListener.detach();
+        raw->unmapListener.detach();
+        raw->commitListener.detach();
+        raw->sceneDestroyListener.detach();
+        raw->mapped = false;
+        if (raw->surfaceTree) {
+            wlr_scene_node_destroy(&raw->surfaceTree->node);
+            raw->surfaceTree = nullptr;
+        }
+        if (m_outputs) m_outputs->scheduleFrame(raw->output);
+    });
+
+    view->requestConfigureListener.attach(&xsurface->events.request_configure, [this, raw](void* data) {
+        auto* ev = static_cast<wlr_xwayland_surface_configure_event*>(data);
+        if (!raw->xsurface) return;
+        CompositorOutput* out = m_outputs->findByWlr(raw->output);
+        if (!out) out = m_outputs->primaryOutput();
+        if (!raw->mapped || raw->floating) {
+            raw->floatRect = Rect{ev->x, ev->y, std::max<int>(64, ev->width), std::max<int>(64, ev->height)};
+            wlr_xwayland_surface_configure(raw->xsurface, ev->x, ev->y, ev->width, ev->height);
+            if (raw->mapped && out) {
+                applyGeometryAndBorders(raw, activeRectFor(raw, out));
+            }
+        } else if (out) {
+            const Rect r = activeRectFor(raw, out);
+            wlr_xwayland_surface_configure(
+                raw->xsurface,
+                static_cast<int16_t>(r.x), static_cast<int16_t>(r.y),
+                static_cast<uint16_t>(std::max(64, r.width)),
+                static_cast<uint16_t>(std::max(64, r.height)));
+        }
+    });
+
+    view->setTitleListener.attach(&xsurface->events.set_title, [this](void*) {
+        if (m_onStateChanged) m_onStateChanged();
+    });
+    view->setAppIdListener.attach(&xsurface->events.set_class, [this](void*) {
+        if (m_onStateChanged) m_onStateChanged();
+    });
+    view->requestActivateListener.attach(&xsurface->events.request_activate, [this, raw, seat](void*) {
+        if (raw->mapped) focusToplevel(raw, seat);
+    });
+    view->requestFullscreenListener.attach(&xsurface->events.request_fullscreen, [this, raw](void*) {
+        if (!raw->xsurface) return;
+        raw->fullscreen = raw->xsurface->fullscreen;
+        if (auto* out = m_outputs->findByWlr(raw->output)) relayoutOutput(out);
+        if (m_onStateChanged) m_onStateChanged();
+    });
+    view->requestMaximizeListener.attach(&xsurface->events.request_maximize, [raw](void*) {
+        if (raw->xsurface) {
+            wlr_xwayland_surface_set_maximized(raw->xsurface, false, false);
+        }
+    });
+    view->requestMoveListener.attach(&xsurface->events.request_move, [this, raw](void*) {
+        if (!raw->floating) {
+            raw->floating = true;
+            if (!raw->floatInitialized) {
+                raw->floatRect = raw->tiledRect;
+                raw->floatInitialized = true;
+            }
+            if (auto* out = m_outputs->findByWlr(raw->output)) relayoutOutput(out);
+        }
+        beginInteractiveMove(raw, raw->floatRect.x + raw->floatRect.width / 2.0,
+                             raw->floatRect.y + 12.0);
+    });
+    view->requestResizeListener.attach(&xsurface->events.request_resize, [this, raw](void* data) {
+        auto* ev = static_cast<wlr_xwayland_resize_event*>(data);
+        if (!raw->floating) {
+            raw->floating = true;
+            if (!raw->floatInitialized) {
+                raw->floatRect = raw->tiledRect;
+                raw->floatInitialized = true;
+            }
+            if (auto* out = m_outputs->findByWlr(raw->output)) relayoutOutput(out);
+        }
+        beginInteractiveResize(raw, ev->edges, raw->floatRect.x + raw->floatRect.width,
+                               raw->floatRect.y + raw->floatRect.height);
+    });
+
+    view->destroyListener.attach(&xsurface->events.destroy, [this, raw, seat](void*) {
+        removeView(raw, seat);
+    });
+
+    m_windows.push_back(std::move(view));
+}
+
+Rect WorkspaceManager::activeRectFor(const ToplevelView* view, const CompositorOutput* out) const {
     if (view->fullscreen) {
         return boxToRect(out->fullBox);
     }
     return view->floating ? view->floatRect : view->tiledRect;
 }
 
-void WorkspaceManager::applyGeometryAndBorders(ToplevelView* view, const wm::Rect& rect) {
+void WorkspaceManager::applyGeometryAndBorders(ToplevelView* view, const Rect& rect) {
     if (!view || !view->rootTree) return;
     wlr_scene_node_set_position(&view->rootTree->node, rect.x, rect.y);
 
-    const wlr_box geo = view->xdgToplevel->base->geometry;
+    const wlr_box geo = view->contentGeometry(rect);
     const int contentW = (geo.width > 0) ? geo.width : rect.width;
     const int contentH = (geo.height > 0) ? geo.height : rect.height;
     const int bw = (view->fullscreen || !m_sceneBordersEnabled) ? 0 : std::max(0, m_config.borderWidth);
@@ -265,7 +498,6 @@ void WorkspaceManager::applyGeometryAndBorders(ToplevelView* view, const wm::Rec
         return;
     }
 
-    // top, bottom, left, right
     const int bGeom[4][4] = {
         {-bw, -bw, contentW + 2 * bw, bw},
         {-bw, contentH, contentW + 2 * bw, bw},
@@ -302,52 +534,73 @@ void WorkspaceManager::updateBorderColors() {
 void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
     if (!out || out->fullBox.width <= 0 || out->fullBox.height <= 0) return;
 
-    std::vector<uint64_t> tiledIds;
+    const Rect usable = boxToRect(out->usableBox.width > 0 ? out->usableBox : out->fullBox);
+    std::vector<int> visibleWorkspaces{out->activeWorkspace};
+    if (auto it = m_transitions.find(out->wl);
+        it != m_transitions.end() && it->second.mode != WorkspaceTransition::Mode::None) {
+        visibleWorkspaces.push_back(it->second.baseWorkspace);
+        visibleWorkspaces.push_back(it->second.targetWorkspace);
+    }
+
     for (auto& w : m_windows) {
         if (w->output != out->wl) continue;
-        const bool visible = (w->workspace == out->activeWorkspace);
+        const bool visible = std::find(visibleWorkspaces.begin(), visibleWorkspaces.end(), w->workspace) !=
+                             visibleWorkspaces.end();
         if (w->rootTree) {
             wlr_scene_node_set_enabled(&w->rootTree->node, visible);
         }
-        if (visible && !w->floating && !w->fullscreen) {
-            tiledIds.push_back(w->id);
-        }
     }
 
-    const wm::Rect usable = boxToRect(out->usableBox.width > 0 ? out->usableBox : out->fullBox);
-    const auto layout = wm::LayoutEngine::computeDwindle(
-        tiledIds, usable, m_config.gapsInner, m_config.gapsOuter, m_config.dwindleSplitRatio);
+    for (int ws = 1; ws <= m_config.workspaceCount; ++ws) {
+        const bool isVis = std::find(visibleWorkspaces.begin(), visibleWorkspaces.end(), ws) !=
+                           visibleWorkspaces.end();
+        if (!isVis) continue;
 
-    for (const auto& item : layout) {
+        std::vector<uint64_t> tiledIds;
         for (auto& w : m_windows) {
-            if (w->id == item.id) {
-                w->tiledRect = item.rect;
-                break;
+            if (w->output == out->wl && w->workspace == ws && w->mapped && !w->floating && !w->fullscreen) {
+                tiledIds.push_back(w->id);
             }
         }
-    }
-
-    // Place tiled first, then floating, then fullscreen on top.
-    for (int pass = 0; pass < 3; ++pass) {
-        for (auto& w : m_windows) {
-            if (w->output != out->wl || w->workspace != out->activeWorkspace) continue;
-            if (pass == 0 && (w->floating || w->fullscreen)) continue;
-            if (pass == 1 && (!w->floating || w->fullscreen)) continue;
-            if (pass == 2 && !w->fullscreen) continue;
-
-            const wm::Rect r = activeRectFor(w.get(), out);
-            if (w->xdgToplevel && w->xdgToplevel->base->initialized) {
-                wlr_xdg_toplevel_set_fullscreen(w->xdgToplevel, w->fullscreen);
-                wlr_xdg_toplevel_set_tiled(
-                    w->xdgToplevel,
-                    (w->floating || w->fullscreen)
-                        ? 0
-                        : (WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT));
-                wlr_xdg_toplevel_set_size(w->xdgToplevel, std::max(64, r.width), std::max(64, r.height));
+        const auto layout = LayoutEngine::computeDwindle(
+            tiledIds, usable, m_config.gapsInner, m_config.gapsOuter, m_config.dwindleSplitRatio);
+        for (const auto& item : layout) {
+            for (auto& w : m_windows) {
+                if (w->id == item.id) {
+                    w->tiledRect = item.rect;
+                    break;
+                }
             }
-            applyGeometryAndBorders(w.get(), r);
-            if (pass >= 1 && w->rootTree) {
-                wlr_scene_node_raise_to_top(&w->rootTree->node);
+        }
+
+        for (int pass = 0; pass < 3; ++pass) {
+            for (auto& w : m_windows) {
+                if (w->output != out->wl || w->workspace != ws) continue;
+                if (pass == 0 && (w->floating || w->fullscreen)) continue;
+                if (pass == 1 && (!w->floating || w->fullscreen)) continue;
+                if (pass == 2 && !w->fullscreen) continue;
+
+                const Rect r = activeRectFor(w.get(), out);
+                if (w->xdgToplevel && w->xdgToplevel->base->initialized) {
+                    wlr_xdg_toplevel_set_fullscreen(w->xdgToplevel, w->fullscreen);
+                    wlr_xdg_toplevel_set_tiled(
+                        w->xdgToplevel,
+                        (w->floating || w->fullscreen)
+                            ? 0
+                            : (WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT));
+                    wlr_xdg_toplevel_set_size(w->xdgToplevel, std::max(64, r.width), std::max(64, r.height));
+                } else if (w->xsurface) {
+                    wlr_xwayland_surface_set_fullscreen(w->xsurface, w->fullscreen);
+                    wlr_xwayland_surface_configure(
+                        w->xsurface,
+                        static_cast<int16_t>(r.x), static_cast<int16_t>(r.y),
+                        static_cast<uint16_t>(std::max(64, r.width)),
+                        static_cast<uint16_t>(std::max(64, r.height)));
+                }
+                applyGeometryAndBorders(w.get(), r);
+                if (pass >= 1 && w->rootTree) {
+                    wlr_scene_node_raise_to_top(&w->rootTree->node);
+                }
             }
         }
     }
@@ -389,28 +642,46 @@ ToplevelView* WorkspaceManager::toplevelAt(
     while (tree && !tree->node.data) {
         tree = tree->node.parent;
     }
-    return tree ? static_cast<ToplevelView*>(tree->node.data) : nullptr;
+    auto* view = tree ? static_cast<ToplevelView*>(tree->node.data) : nullptr;
+    if (view && m_outputs) {
+        if (CompositorOutput* out = m_outputs->findByWlr(view->output)) {
+            if (view->workspace != out->activeWorkspace) {
+                if (outSurface) *outSurface = nullptr;
+                return nullptr;
+            }
+        }
+    }
+    return view;
 }
 
 void WorkspaceManager::focusToplevel(ToplevelView* view, wlr_seat* seat, bool suppressSeatFocus) {
     if (!view || !view->mapped) return;
-    if (m_focused && m_focused != view && m_focused->xdgToplevel && m_focused->xdgToplevel->base->initialized) {
-        wlr_xdg_toplevel_set_activated(m_focused->xdgToplevel, false);
+    if (m_focused && m_focused != view) {
+        if (m_focused->xdgToplevel && m_focused->xdgToplevel->base->initialized) {
+            wlr_xdg_toplevel_set_activated(m_focused->xdgToplevel, false);
+        } else if (m_focused->xsurface) {
+            wlr_xwayland_surface_activate(m_focused->xsurface, false);
+        }
     }
 
     m_focused = view;
     if ((view->floating || view->fullscreen) && view->rootTree) {
         wlr_scene_node_raise_to_top(&view->rootTree->node);
     }
-    if (view->xdgToplevel->base->initialized) {
+    if (view->xdgToplevel && view->xdgToplevel->base->initialized) {
         wlr_xdg_toplevel_set_activated(view->xdgToplevel, true);
+    } else if (view->xsurface) {
+        wlr_xwayland_surface_activate(view->xsurface, true);
+        wlr_xwayland_surface_restack(view->xsurface, nullptr, XCB_STACK_MODE_ABOVE);
     }
     updateBorderColors();
 
     if (!suppressSeatFocus && seat) {
-        if (wlr_keyboard* kb = wlr_seat_get_keyboard(seat)) {
-            wlr_seat_keyboard_notify_enter(
-                seat, view->xdgToplevel->base->surface, kb->keycodes, kb->num_keycodes, &kb->modifiers);
+        if (wlr_surface* surf = view->surface()) {
+            if (wlr_keyboard* kb = wlr_seat_get_keyboard(seat)) {
+                wlr_seat_keyboard_notify_enter(
+                    seat, surf, kb->keycodes, kb->num_keycodes, &kb->modifiers);
+            }
         }
     }
     if (m_outputs) m_outputs->scheduleFrame(view->output);
@@ -437,16 +708,177 @@ void WorkspaceManager::ensureValidFocus(CompositorOutput* out, wlr_seat* seat, b
     }
 }
 
+double WorkspaceManager::easeOutCubic(double t) {
+    const double clamped = std::clamp(t, 0.0, 1.0);
+    const double inv = 1.0 - clamped;
+    return 1.0 - inv * inv * inv;
+}
+
 void WorkspaceManager::switchWorkspace(int ws, wlr_seat* seat, bool suppressSeatFocus) {
     CompositorOutput* out = m_outputs->primaryOutput();
     if (!out) return;
     const int clamped = std::clamp(ws, 1, m_config.workspaceCount);
     if (out->activeWorkspace == clamped) return;
 
+    const int prevWs = out->activeWorkspace;
     out->activeWorkspace = clamped;
+
+    WorkspaceTransition& tr = m_transitions[out->wl];
+    tr.mode = WorkspaceTransition::Mode::Animating;
+    tr.baseWorkspace = prevWs;
+    tr.targetWorkspace = clamped;
+    tr.direction = (clamped > prevWs) ? 1 : -1;
+    tr.startProgress = 0.0;
+    tr.currentProgress = 0.0;
+    tr.committingTarget = true;
+    tr.animStart = std::chrono::steady_clock::now();
+    tr.durationMs = 240;
+
     relayoutOutput(out);
     ensureValidFocus(out, seat, suppressSeatFocus);
     if (m_onStateChanged) m_onStateChanged();
+}
+
+void WorkspaceManager::beginSwipeGesture(double cursorX, double cursorY) {
+    CompositorOutput* out = m_outputs ? m_outputs->outputAt(cursorX, cursorY) : nullptr;
+    if (!out && m_outputs) out = m_outputs->primaryOutput();
+    if (!out) return;
+
+    m_swipeOutput = out->wl;
+    WorkspaceTransition& tr = m_transitions[out->wl];
+    tr.mode = WorkspaceTransition::Mode::InteractiveSwipe;
+    tr.baseWorkspace = out->activeWorkspace;
+    tr.targetWorkspace = out->activeWorkspace;
+    tr.direction = 0;
+    tr.startProgress = 0.0;
+    tr.currentProgress = 0.0;
+    tr.committingTarget = false;
+}
+
+void WorkspaceManager::updateSwipeGesture(double totalDx, double totalDy) {
+    CompositorOutput* out = (m_swipeOutput && m_outputs) ? m_outputs->findByWlr(m_swipeOutput) : nullptr;
+    if (!out) return;
+    if (std::abs(totalDy) > std::abs(totalDx) * 1.4 && std::abs(totalDx) < 20.0) {
+        return;
+    }
+
+    WorkspaceTransition& tr = m_transitions[out->wl];
+    if (tr.mode != WorkspaceTransition::Mode::InteractiveSwipe) return;
+
+    // Swiping left (dx < 0) pulls next workspace from the right edge (+1).
+    constexpr double kSwipeSpan = 320.0;
+    const double signedNorm = -totalDx / kSwipeSpan;
+    const int dir = (signedNorm >= 0.0) ? 1 : -1;
+    const int candidate = tr.baseWorkspace + dir;
+    const int prevTarget = tr.targetWorkspace;
+
+    tr.direction = dir;
+    if (candidate >= 1 && candidate <= m_config.workspaceCount) {
+        tr.targetWorkspace = candidate;
+        tr.currentProgress = std::clamp(std::abs(signedNorm), 0.0, 1.0);
+    } else {
+        // Elastic edge feedback when already at first or last workspace.
+        tr.targetWorkspace = tr.baseWorkspace;
+        tr.currentProgress = std::clamp(std::abs(signedNorm) * 0.22, 0.0, 0.22);
+    }
+
+    if (prevTarget != tr.targetWorkspace) {
+        relayoutOutput(out);
+    }
+    m_outputs->scheduleFrame(out->wl);
+}
+
+void WorkspaceManager::endSwipeGesture(bool cancelled, wlr_seat* seat, bool suppressSeatFocus) {
+    CompositorOutput* out = (m_swipeOutput && m_outputs) ? m_outputs->findByWlr(m_swipeOutput) : nullptr;
+    m_swipeOutput = nullptr;
+    if (!out) return;
+
+    WorkspaceTransition& tr = m_transitions[out->wl];
+    if (tr.mode != WorkspaceTransition::Mode::InteractiveSwipe) return;
+
+    constexpr double kCommitThreshold = 0.20;
+    const bool commit = !cancelled && tr.targetWorkspace != tr.baseWorkspace &&
+                        tr.currentProgress >= kCommitThreshold;
+
+    tr.mode = WorkspaceTransition::Mode::Animating;
+    tr.startProgress = tr.currentProgress;
+    tr.animStart = std::chrono::steady_clock::now();
+
+    if (commit) {
+        tr.committingTarget = true;
+        tr.durationMs = std::max(80, static_cast<int>((1.0 - tr.currentProgress) * 240.0));
+        out->activeWorkspace = tr.targetWorkspace;
+        relayoutOutput(out);
+        ensureValidFocus(out, seat, suppressSeatFocus);
+        if (m_onStateChanged) m_onStateChanged();
+    } else {
+        tr.committingTarget = false;
+        tr.durationMs = std::max(70, static_cast<int>(tr.currentProgress * 200.0));
+        m_outputs->scheduleFrame(out->wl);
+    }
+}
+
+void WorkspaceManager::stepAnimations(CompositorOutput* out) {
+    if (!out) return;
+    auto it = m_transitions.find(out->wl);
+    if (it == m_transitions.end() || it->second.mode != WorkspaceTransition::Mode::Animating) return;
+
+    WorkspaceTransition& tr = it->second;
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsedMs =
+        std::chrono::duration<double, std::milli>(now - tr.animStart).count();
+    const double rawU = (tr.durationMs > 0) ? (elapsedMs / static_cast<double>(tr.durationMs)) : 1.0;
+    const double eased = easeOutCubic(rawU);
+
+    if (tr.committingTarget) {
+        tr.currentProgress = tr.startProgress + (1.0 - tr.startProgress) * eased;
+    } else {
+        tr.currentProgress = tr.startProgress * (1.0 - eased);
+    }
+
+    if (rawU >= 1.0) {
+        tr.mode = WorkspaceTransition::Mode::None;
+        tr.currentProgress = 0.0;
+        tr.baseWorkspace = out->activeWorkspace;
+        tr.targetWorkspace = out->activeWorkspace;
+        tr.direction = 0;
+        relayoutOutput(out);
+    }
+}
+
+bool WorkspaceManager::hasActiveTransition(const CompositorOutput* out) const {
+    if (!out) return false;
+    auto it = m_transitions.find(out->wl);
+    return it != m_transitions.end() && it->second.mode != WorkspaceTransition::Mode::None;
+}
+
+bool WorkspaceManager::isWorkspaceVisible(const CompositorOutput* out, int ws) const {
+    if (!out) return false;
+    if (ws == out->activeWorkspace) return true;
+    auto it = m_transitions.find(out->wl);
+    if (it == m_transitions.end() || it->second.mode == WorkspaceTransition::Mode::None) {
+        return false;
+    }
+    return ws == it->second.baseWorkspace || ws == it->second.targetWorkspace;
+}
+
+float WorkspaceManager::workspaceShiftLogicalX(const CompositorOutput* out, int ws) const {
+    if (!out) return 0.0f;
+    auto it = m_transitions.find(out->wl);
+    if (it == m_transitions.end() || it->second.mode == WorkspaceTransition::Mode::None) {
+        return 0.0f;
+    }
+    const WorkspaceTransition& tr = it->second;
+    const float width = static_cast<float>(std::max(1, out->fullBox.width));
+    const double p = tr.currentProgress;
+
+    if (ws == tr.baseWorkspace) {
+        return static_cast<float>(-tr.direction * p * width);
+    }
+    if (ws == tr.targetWorkspace && tr.targetWorkspace != tr.baseWorkspace) {
+        return static_cast<float>(tr.direction * (1.0 - p) * width);
+    }
+    return 0.0f;
 }
 
 void WorkspaceManager::moveFocusedToWorkspace(int ws, wlr_seat* seat, bool suppressSeatFocus) {
@@ -485,8 +917,11 @@ void WorkspaceManager::toggleFullscreenFocused() {
 }
 
 void WorkspaceManager::closeFocused() {
-    if (m_focused && m_focused->xdgToplevel) {
+    if (!m_focused) return;
+    if (m_focused->xdgToplevel) {
         wlr_xdg_toplevel_send_close(m_focused->xdgToplevel);
+    } else if (m_focused->xsurface) {
+        wlr_xwayland_surface_close(m_focused->xsurface);
     }
 }
 
@@ -498,7 +933,7 @@ void WorkspaceManager::focusDirection(FocusDirection dir, wlr_seat* seat) {
         return;
     }
 
-    const wm::Rect a = activeRectFor(m_focused, out);
+    const Rect a = activeRectFor(m_focused, out);
     const int ax = a.x + a.width / 2;
     const int ay = a.y + a.height / 2;
 
@@ -509,7 +944,7 @@ void WorkspaceManager::focusDirection(FocusDirection dir, wlr_seat* seat) {
         if (!w->mapped || w.get() == m_focused) continue;
         if (w->output != out->wl || w->workspace != out->activeWorkspace) continue;
 
-        const wm::Rect b = activeRectFor(w.get(), out);
+        const Rect b = activeRectFor(w.get(), out);
         const int bx = b.x + b.width / 2;
         const int by = b.y + b.height / 2;
 
@@ -609,16 +1044,29 @@ void WorkspaceManager::updateInteractiveOp(double cursorX, double cursorY) {
         m_opView->floatRect.x = m_grabRect.x + dx;
         m_opView->floatRect.y = m_grabRect.y + dy;
         applyGeometryAndBorders(m_opView, m_opView->floatRect);
+        if (m_opView->xsurface) {
+            wlr_xwayland_surface_configure(
+                m_opView->xsurface,
+                static_cast<int16_t>(m_opView->floatRect.x),
+                static_cast<int16_t>(m_opView->floatRect.y),
+                static_cast<uint16_t>(std::max(64, m_opView->floatRect.width)),
+                static_cast<uint16_t>(std::max(64, m_opView->floatRect.height)));
+        }
         if (m_outputs) m_outputs->scheduleFrame(m_opView->output);
         return;
     }
     if (m_interactiveOp == InteractiveOp::Resize) {
-        wm::Rect r = m_grabRect;
+        Rect r = m_grabRect;
         if (m_resizeEdges & WLR_EDGE_RIGHT) r.width = std::max(160, m_grabRect.width + dx);
         if (m_resizeEdges & WLR_EDGE_BOTTOM) r.height = std::max(120, m_grabRect.height + dy);
         m_opView->floatRect = r;
-        if (m_opView->xdgToplevel->base->initialized) {
+        if (m_opView->xdgToplevel && m_opView->xdgToplevel->base->initialized) {
             wlr_xdg_toplevel_set_size(m_opView->xdgToplevel, r.width, r.height);
+        } else if (m_opView->xsurface) {
+            wlr_xwayland_surface_configure(
+                m_opView->xsurface,
+                static_cast<int16_t>(r.x), static_cast<int16_t>(r.y),
+                static_cast<uint16_t>(r.width), static_cast<uint16_t>(r.height));
         }
         applyGeometryAndBorders(m_opView, r);
         if (m_outputs) m_outputs->scheduleFrame(m_opView->output);
@@ -653,9 +1101,9 @@ QJsonObject WorkspaceManager::buildIpcState(const QString& keyboardLayout) const
     state.insert(QStringLiteral("occupiedWorkspaces"), occupied);
 
     QString title, appId;
-    if (m_focused && m_focused->xdgToplevel) {
-        if (m_focused->xdgToplevel->title) title = QString::fromUtf8(m_focused->xdgToplevel->title);
-        if (m_focused->xdgToplevel->app_id) appId = QString::fromUtf8(m_focused->xdgToplevel->app_id);
+    if (m_focused) {
+        title = m_focused->titleString();
+        appId = m_focused->appIdString();
     }
     state.insert(QStringLiteral("activeTitle"), title);
     state.insert(QStringLiteral("activeAppId"), appId);

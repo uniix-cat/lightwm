@@ -1,15 +1,17 @@
 #pragma once
 
 #include "compositor/InputController.hpp"
+#include "compositor/IpcServer.hpp"
 #include "compositor/LayerShell.hpp"
 #include "compositor/OutputPipeline.hpp"
+#include "compositor/SessionLock.hpp"
 #include "compositor/ShaderRenderer.hpp"
 #include "compositor/ShaderWatcher.hpp"
 #include "compositor/WlrCompat.hpp"
 #include "compositor/WorkspaceManager.hpp"
+#include "compositor/XWaylandBridge.hpp"
 #include "core/Config.hpp"
 #include "core/Theme.hpp"
-#include "wm/IpcServer.hpp"
 
 #include <QJsonObject>
 #include <memory>
@@ -34,7 +36,7 @@ struct DecorationView {
     WlrListener destroyListener;
 };
 
-// Compositor orchestrator owning Wayland display, wlroots backend/scene, protocols, and IPC.
+// Compositor orchestrator owning Wayland display, wlroots backend/scene, protocols, XWayland, and IPC.
 class Server {
 public:
     Server() = default;
@@ -55,6 +57,7 @@ public:
     LayerShellController& layers() { return m_layers; }
     WorkspaceManager& workspaces() { return m_workspaces; }
     InputController& input() { return m_input; }
+    SessionLockController& sessionLock() { return m_sessionLock; }
 
 private:
     void onNewToplevelDecoration(wlr_xdg_toplevel_decoration_v1* dec);
@@ -66,13 +69,16 @@ private:
     wlr_backend* m_backend = nullptr;
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
+    wlr_compositor* m_compositor = nullptr;
     wlr_scene* m_scene = nullptr;
 
     wlr_scene_tree* m_bgLayer = nullptr;
     wlr_scene_tree* m_bottomLayer = nullptr;
     wlr_scene_tree* m_windowLayer = nullptr;
+    wlr_scene_tree* m_unmanagedLayer = nullptr;
     wlr_scene_tree* m_topLayer = nullptr;
     wlr_scene_tree* m_overlayLayer = nullptr;
+    wlr_scene_tree* m_lockLayer = nullptr;
 
     wlr_xdg_shell* m_xdgShell = nullptr;
     wlr_xdg_decoration_manager_v1* m_xdgDecorationMgr = nullptr;
@@ -84,9 +90,11 @@ private:
     LayerShellController m_layers;
     WorkspaceManager m_workspaces;
     InputController m_input;
+    SessionLockController m_sessionLock;
+    XWaylandBridge m_xwayland;
     ShaderRenderer m_shaderRenderer;
     ShaderWatcher m_shaderWatcher;
-    std::unique_ptr<wm::IpcServer> m_ipc;
+    std::unique_ptr<IpcServer> m_ipc;
     std::unordered_map<int, wl_event_source*> m_ipcEventSources;
 
     WlrListener m_newToplevelListener;

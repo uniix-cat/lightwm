@@ -3,6 +3,7 @@ pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
 
 set(LAYER_SHELL_XML "${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml")
 set(LAYER_SHELL_SERVER_HDR "${CMAKE_CURRENT_BINARY_DIR}/wlr-layer-shell-unstable-v1-protocol.h")
@@ -16,10 +17,18 @@ add_custom_command(
 add_executable(lightwm-compositor
     main.cpp
     WlrCompat.hpp
+    LayoutEngine.hpp
+    LayoutEngine.cpp
+    IpcServer.hpp
+    IpcServer.cpp
     OutputPipeline.hpp
     OutputPipeline.cpp
     LayerShell.hpp
     LayerShell.cpp
+    SessionLock.hpp
+    SessionLock.cpp
+    XWaylandBridge.hpp
+    XWaylandBridge.cpp
     WorkspaceManager.hpp
     WorkspaceManager.cpp
     InputController.hpp
@@ -32,8 +41,6 @@ add_executable(lightwm-compositor
     ShaderRenderer.cpp
     Server.hpp
     Server.cpp
-    ../wm/LayoutEngine.cpp
-    ../wm/IpcServer.cpp
     "${LAYER_SHELL_SERVER_HDR}"
 )
 
@@ -46,6 +53,8 @@ target_link_libraries(lightwm-compositor PRIVATE
     PkgConfig::WAYLAND_SERVER
     PkgConfig::PIXMAN
     PkgConfig::XKBCOMMON
+    PkgConfig::LIBINPUT
+    PkgConfig::XCB
     PkgConfig::GLESV2
     PkgConfig::EGL
 )

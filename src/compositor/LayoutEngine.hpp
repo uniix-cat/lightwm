@@ -1,10 +1,9 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 #include <vector>
 
-namespace lightwm::wm {
+namespace lightwm::comp {
 
 struct Rect {
     int x = 0;
@@ -19,8 +18,6 @@ struct LayoutItem {
 };
 
 // Hyprland-style Dwindle (recursive Binary Space Partitioning) layout engine.
-// Splits the remaining area along its longer axis on each window, respecting
-// inner and outer gaps.
 class LayoutEngine {
 public:
     static std::vector<LayoutItem> computeDwindle(
@@ -31,4 +28,4 @@ public:
         double splitRatio);
 };
 
-} // namespace lightwm::wm
+} // namespace lightwm::comp

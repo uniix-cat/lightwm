@@ -1,9 +1,9 @@
-#include "wm/LayoutEngine.hpp"
+#include "compositor/LayoutEngine.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace lightwm::wm {
+namespace lightwm::comp {
 
 namespace {
 
@@ -24,7 +24,6 @@ void splitDwindleRecursive(
     }
 
     const int halfGap = gapsInner / 2;
-    const int remGap = gapsInner - halfGap;
 
     if (area.width >= area.height) {
         int leftW = static_cast<int>(std::round(area.width * splitRatio)) - halfGap;
@@ -40,7 +39,6 @@ void splitDwindleRecursive(
             gapsInner,
             splitRatio,
             out);
-        (void)remGap;
     } else {
         int topH = static_cast<int>(std::round(area.height * splitRatio)) - halfGap;
         topH = std::max(64, std::min(topH, area.height - gapsInner - 64));
@@ -83,4 +81,4 @@ std::vector<LayoutItem> LayoutEngine::computeDwindle(
     return result;
 }
 
-} // namespace lightwm::wm
+} // namespace lightwm::comp

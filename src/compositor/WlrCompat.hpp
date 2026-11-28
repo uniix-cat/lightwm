@@ -24,6 +24,7 @@ extern "C" {
 #undef static
 
 #include <wlr/backend.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
@@ -41,9 +42,11 @@ extern "C" {
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -54,14 +57,20 @@ extern "C" {
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
+#include <xcb/xcb.h>
+#include <xcb/xcb_ewmh.h>
+#include <xcb/xcb_icccm.h>
 
-// Wrap wlr_scene.h for `[static 4]` and wlr_layer_shell_v1.h for `namespace`.
+// Wrap xwayland.h for `class`, wlr_scene.h for `[static 4]`, and wlr_layer_shell_v1.h for `namespace`.
+#define class wlr_class
 #define static
 #define namespace wlr_namespace
+#include <wlr/xwayland.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #undef namespace
 #undef static
+#undef class
 }
 
 namespace lightwm::comp {

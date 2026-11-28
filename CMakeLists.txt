@@ -32,13 +32,11 @@ pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(LIBPULSE REQUIRED IMPORTED_TARGET libpulse)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
-pkg_check_modules(LIBUDEV REQUIRED IMPORTED_TARGET libudev)
 
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 add_subdirectory(protocols)
 add_subdirectory(src/core)
-add_subdirectory(src/wm)
 add_subdirectory(src/compositor)
 add_subdirectory(src/shell)
 add_subdirectory(src/settings)

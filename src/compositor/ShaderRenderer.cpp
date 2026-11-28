@@ -140,8 +140,8 @@ private:
 };
 
 bool isTerminalView(const ToplevelView* view, const QString& configuredTerminal) {
-    if (!view || !view->xdgToplevel || !view->xdgToplevel->app_id) return false;
-    const QString appId = QString::fromUtf8(view->xdgToplevel->app_id).toLower();
+    if (!view) return false;
+    const QString appId = view->appIdString().toLower();
     if (appId.isEmpty()) return false;
     const QString cfgTerm = QString::fromStdString(
         std::filesystem::path(configuredTerminal.toStdString()).filename().string()).toLower();
@@ -184,6 +184,8 @@ struct WindowBufferVisitCtx {
     ShaderRenderer* renderer = nullptr;
     float scaleX = 1.0f;
     float scaleY = 1.0f;
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
     const CompositorOutput* out = nullptr;
     float clipX = 0.0f;
     float clipY = 0.0f;
@@ -462,6 +464,8 @@ void ShaderRenderer::drawSceneBuffer(
     wlr_scene_buffer* sceneBuf,
     float scaleX,
     float scaleY,
+    float offsetX,
+    float offsetY,
     const CompositorOutput* out,
     float clipX,
     float clipY,
@@ -498,8 +502,8 @@ void ShaderRenderer::drawSceneBuffer(
     const int logicalH = (sceneBuf->dst_height > 0) ? sceneBuf->dst_height : sceneSurf->surface->current.height;
     if (logicalW <= 0 || logicalH <= 0) return;
 
-    const float dstX = static_cast<float>(lx - out->fullBox.x) * scaleX;
-    const float dstY = static_cast<float>(ly - out->fullBox.y) * scaleY;
+    const float dstX = static_cast<float>(lx - out->fullBox.x) * scaleX + offsetX;
+    const float dstY = static_cast<float>(ly - out->fullBox.y) * scaleY + offsetY;
     const float dstW = static_cast<float>(logicalW) * scaleX;
     const float dstH = static_cast<float>(logicalH) * scaleY;
 
@@ -576,7 +580,7 @@ void ShaderRenderer::drawTreeBuffers(
         [](wlr_scene_buffer* sb, int, int, void* data) {
             auto* c = static_cast<TreeCtx*>(data);
             c->self->drawSceneBuffer(
-                sb, c->sx, c->sy, c->out,
+                sb, c->sx, c->sy, 0.0f, 0.0f, c->out,
                 0.0f, 0.0f, 0.0f, 0.0f,
                 0.0f, 1.0f, false, 0, 0, 0.0f, kDefaultCfg, c->vw, c->vh);
         },
@@ -616,8 +620,11 @@ bool ShaderRenderer::renderOutput(
     wlr_scene_tree* bgLayer,
     wlr_scene_tree* bottomLayer,
     wlr_scene_tree* windowLayer,
+    wlr_scene_tree* unmanagedLayer,
     wlr_scene_tree* topLayer,
     wlr_scene_tree* overlayLayer,
+    wlr_scene_tree* lockLayer,
+    bool sessionLocked,
     const WorkspaceManager& workspaces,
     const ConfigData& config,
     const ThemePalette& palette) {
@@ -681,129 +688,139 @@ bool ShaderRenderer::renderOutput(
         glClear(GL_COLOR_BUFFER_BIT);
         glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
 
-        // 1. Wallpaper & bottom layer-shell surfaces
-        drawTreeBuffers(bgLayer, scaleX, scaleY, out, viewW, viewH);
-        drawTreeBuffers(bottomLayer, scaleX, scaleY, out, viewW, viewH);
+        if (sessionLocked) {
+            // Isolate screen content while locked: only draw lock surfaces above solid backdrop.
+            drawTreeBuffers(lockLayer, scaleX, scaleY, out, viewW, viewH);
+        } else {
+            // 1. Wallpaper & bottom layer-shell surfaces
+            drawTreeBuffers(bgLayer, scaleX, scaleY, out, viewW, viewH);
+            drawTreeBuffers(bottomLayer, scaleX, scaleY, out, viewW, viewH);
 
-        // Collect visible windows in stacking order
-        std::vector<const ToplevelView*> ordered;
-        if (windowLayer) {
-            wlr_scene_node* child = nullptr;
-            wl_list_for_each(child, &windowLayer->children, link) {
-                auto* v = static_cast<const ToplevelView*>(child->data);
-                if (v && v->mapped && v->output == out->wl && v->workspace == out->activeWorkspace) {
-                    ordered.push_back(v);
-                }
-            }
-        }
-
-        // 2. Build backdrop snapshot + Dual Kawase blur pyramid for translucent/effect windows
-        const float blurOffset = 0.5f + (std::clamp(config.blurStrength, 0, 64) / 64.0f) * 1.25f;
-        const bool wantBackdrop = !ordered.empty() && m_blur.isReady() &&
-                                  (config.windowBlurEnabled || m_activeEffect != QStringLiteral("none"));
-        if (wantBackdrop) {
-            m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
-                         config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
-        }
-
-        const float activeCol[4] = {
-            static_cast<float>(palette.borderActive.redF()),
-            static_cast<float>(palette.borderActive.greenF()),
-            static_cast<float>(palette.borderActive.blueF()),
-            1.0f,
-        };
-        const float inactiveCol[4] = {
-            static_cast<float>(palette.borderInactive.redF()),
-            static_cast<float>(palette.borderInactive.greenF()),
-            static_cast<float>(palette.borderInactive.blueF()),
-            1.0f,
-        };
-
-        std::vector<DrawnRect> drawnBoxes;
-        for (const ToplevelView* v : ordered) {
-            if (!v->surfaceTree) continue;
-            const wm::Rect r = workspaces.viewRect(v, out);
-            const wlr_box geo = v->xdgToplevel->base->geometry;
-            const int cw = (geo.width > 0) ? geo.width : r.width;
-            const int ch = (geo.height > 0) ? geo.height : r.height;
-            const float clipX = static_cast<float>(r.x - out->fullBox.x) * scaleX;
-            const float clipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
-            const float clipW = static_cast<float>(cw) * scaleX;
-            const float clipH = static_cast<float>(ch) * scaleY;
-            const float radiusPx = v->fullscreen ? 0.0f : std::max(0, config.cornerRadius) * scaleAvg;
-
-            const bool isFocused = (v == workspaces.focused());
-            float opacity = isFocused
-                                ? static_cast<float>(config.activeWindowOpacity)
-                                : static_cast<float>(config.inactiveWindowOpacity);
-            if (!v->fullscreen && isTerminalView(v, config.terminal)) {
-                opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
-            }
-            if (v->fullscreen) opacity = 1.0f;
-
-            // Refresh blur pyramid if this window overlaps previously drawn windows (floating over tiled).
-            if (wantBackdrop && !v->fullscreen) {
-                const bool overlapsLower = std::any_of(drawnBoxes.begin(), drawnBoxes.end(), [&](const DrawnRect& p) {
-                    return clipX < p.x + p.w && clipX + clipW > p.x &&
-                           clipY < p.y + p.h && clipY + clipH > p.y;
-                });
-                if (overlapsLower) {
-                    m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
-                                 config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+            // Collect visible windows in stacking order (supports sliding workspace transitions)
+            std::vector<const ToplevelView*> ordered;
+            if (windowLayer) {
+                wlr_scene_node* child = nullptr;
+                wl_list_for_each(child, &windowLayer->children, link) {
+                    auto* v = static_cast<const ToplevelView*>(child->data);
+                    if (v && v->mapped && v->output == out->wl &&
+                        workspaces.isWorkspaceVisible(out, v->workspace)) {
+                        ordered.push_back(v);
+                    }
                 }
             }
 
-            const GLuint blurTex = wantBackdrop ? m_blur.blurredTexture(out->wl) : 0;
-            const GLuint sceneTex = wantBackdrop ? m_blur.snapshotTexture(out->wl) : 0;
+            // 2. Build backdrop snapshot + Dual Kawase blur pyramid for translucent/effect windows
+            const float blurOffset = 0.5f + (std::clamp(config.blurStrength, 0, 64) / 64.0f) * 1.25f;
+            const bool wantBackdrop = !ordered.empty() && m_blur.isReady() &&
+                                      (config.windowBlurEnabled || m_activeEffect != QStringLiteral("none"));
+            if (wantBackdrop) {
+                m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
+                             config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+            }
 
-            WindowBufferVisitCtx visit{
-                this, scaleX, scaleY, out, clipX, clipY, clipW, clipH,
-                radiusPx, opacity, wantBackdrop && !v->fullscreen,
-                blurTex, sceneTex, timeSec, &config, viewW, viewH};
-            wlr_scene_node_for_each_buffer(
-                &v->surfaceTree->node,
-                [](wlr_scene_buffer* sb, int, int, void* data) {
-                    auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
-                    wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                    if (!ss || isPopupSurfaceNode(ss)) return;
-                    ctx->renderer->drawSceneBuffer(
-                        sb, ctx->scaleX, ctx->scaleY, ctx->out,
-                        ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
-                        ctx->radiusPx, ctx->opacity, ctx->hasBackdrop,
-                        ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
-                        ctx->viewW, ctx->viewH);
-                },
-                &visit);
+            const float activeCol[4] = {
+                static_cast<float>(palette.borderActive.redF()),
+                static_cast<float>(palette.borderActive.greenF()),
+                static_cast<float>(palette.borderActive.blueF()),
+                1.0f,
+            };
+            const float inactiveCol[4] = {
+                static_cast<float>(palette.borderInactive.redF()),
+                static_cast<float>(palette.borderInactive.greenF()),
+                static_cast<float>(palette.borderInactive.blueF()),
+                1.0f,
+            };
 
-            const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
-            drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
-                       isFocused ? activeCol : inactiveCol, viewW, viewH);
-            drawnBoxes.push_back(DrawnRect{clipX, clipY, clipW, clipH});
+            std::vector<DrawnRect> drawnBoxes;
+            for (const ToplevelView* v : ordered) {
+                if (!v->surfaceTree) continue;
+                const Rect r = workspaces.viewRect(v, out);
+                const wlr_box geo = v->contentGeometry(r);
+                const int cw = (geo.width > 0) ? geo.width : r.width;
+                const int ch = (geo.height > 0) ? geo.height : r.height;
+                const float xShiftPx = workspaces.workspaceShiftLogicalX(out, v->workspace) * scaleX;
+                const float clipX = static_cast<float>(r.x - out->fullBox.x) * scaleX + xShiftPx;
+                const float clipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
+                const float clipW = static_cast<float>(cw) * scaleX;
+                const float clipH = static_cast<float>(ch) * scaleY;
+                const float radiusPx = v->fullscreen ? 0.0f : std::max(0, config.cornerRadius) * scaleAvg;
+
+                const bool isFocused = (v == workspaces.focused());
+                float opacity = isFocused
+                                    ? static_cast<float>(config.activeWindowOpacity)
+                                    : static_cast<float>(config.inactiveWindowOpacity);
+                if (!v->fullscreen && isTerminalView(v, config.terminal)) {
+                    opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
+                }
+                if (v->fullscreen) opacity = 1.0f;
+
+                // Refresh blur pyramid if this window overlaps previously drawn windows (floating over tiled).
+                if (wantBackdrop && !v->fullscreen) {
+                    const bool overlapsLower = std::any_of(drawnBoxes.begin(), drawnBoxes.end(), [&](const DrawnRect& p) {
+                        return clipX < p.x + p.w && clipX + clipW > p.x &&
+                               clipY < p.y + p.h && clipY + clipH > p.y;
+                    });
+                    if (overlapsLower) {
+                        m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
+                                     config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+                    }
+                }
+
+                const GLuint blurTex = wantBackdrop ? m_blur.blurredTexture(out->wl) : 0;
+                const GLuint sceneTex = wantBackdrop ? m_blur.snapshotTexture(out->wl) : 0;
+
+                WindowBufferVisitCtx visit{
+                    this, scaleX, scaleY, xShiftPx, 0.0f, out, clipX, clipY, clipW, clipH,
+                    radiusPx, opacity, wantBackdrop && !v->fullscreen,
+                    blurTex, sceneTex, timeSec, &config, viewW, viewH};
+                wlr_scene_node_for_each_buffer(
+                    &v->surfaceTree->node,
+                    [](wlr_scene_buffer* sb, int, int, void* data) {
+                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                        if (!ss || isPopupSurfaceNode(ss)) return;
+                        ctx->renderer->drawSceneBuffer(
+                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY, ctx->out,
+                            ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
+                            ctx->radiusPx, ctx->opacity, ctx->hasBackdrop,
+                            ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
+                            ctx->viewW, ctx->viewH);
+                    },
+                    &visit);
+
+                const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
+                drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
+                           isFocused ? activeCol : inactiveCol, viewW, viewH);
+                drawnBoxes.push_back(DrawnRect{clipX, clipY, clipW, clipH});
+            }
+
+            // 3. Unclipped XDG popups & unmanaged X11 menus above windows
+            for (const ToplevelView* v : ordered) {
+                if (!v->surfaceTree) continue;
+                const float xShiftPx = workspaces.workspaceShiftLogicalX(out, v->workspace) * scaleX;
+                WindowBufferVisitCtx visit{
+                    this, scaleX, scaleY, xShiftPx, 0.0f, out, 0.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
+                wlr_scene_node_for_each_buffer(
+                    &v->surfaceTree->node,
+                    [](wlr_scene_buffer* sb, int, int, void* data) {
+                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                        if (!ss || !isPopupSurfaceNode(ss)) return;
+                        ctx->renderer->drawSceneBuffer(
+                            sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY, ctx->out,
+                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
+                            0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
+                    },
+                    &visit);
+            }
+
+            drawTreeBuffers(unmanagedLayer, scaleX, scaleY, out, viewW, viewH);
+
+            // 4. Top & Overlay LayerShell layers
+            drawTreeBuffers(topLayer, scaleX, scaleY, out, viewW, viewH);
+            drawTreeBuffers(overlayLayer, scaleX, scaleY, out, viewW, viewH);
         }
-
-        // 3. Unclipped XDG popups above windows
-        for (const ToplevelView* v : ordered) {
-            if (!v->surfaceTree) continue;
-            WindowBufferVisitCtx visit{
-                this, scaleX, scaleY, out, 0.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
-            wlr_scene_node_for_each_buffer(
-                &v->surfaceTree->node,
-                [](wlr_scene_buffer* sb, int, int, void* data) {
-                    auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
-                    wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                    if (!ss || !isPopupSurfaceNode(ss)) return;
-                    ctx->renderer->drawSceneBuffer(
-                        sb, ctx->scaleX, ctx->scaleY, ctx->out,
-                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
-                        0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
-                },
-                &visit);
-        }
-
-        // 4. Top & Overlay LayerShell layers
-        drawTreeBuffers(topLayer, scaleX, scaleY, out, viewW, viewH);
-        drawTreeBuffers(overlayLayer, scaleX, scaleY, out, viewW, viewH);
 
         // 5. Blit offscreen FBO texture -> output swapchain buffer FBO
         glBindFramebuffer(GL_FRAMEBUFFER, outFbo);

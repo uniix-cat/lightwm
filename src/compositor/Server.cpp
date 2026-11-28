@@ -5,6 +5,7 @@
 #include <QStandardPaths>
 #include <csignal>
 #include <cstdlib>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace lightwm::comp {
@@ -55,6 +56,8 @@ Server::~Server() {
     m_shaderWatcher.shutdown();
 
     if (m_display) {
+        m_xwayland.shutdown();
+        m_sessionLock.shutdown();
         wl_display_destroy_clients(m_display);
         m_workspaces.shutdown();
         m_layers.shutdown();
@@ -79,11 +82,6 @@ Server::~Server() {
 bool Server::init(const std::string& startupCmd) {
     wlr_log_init(WLR_INFO, nullptr);
 
-    struct sigaction sa{};
-    sa.sa_handler = SIG_IGN;
-    sa.sa_flags = SA_NOCLDWAIT;
-    ::sigaction(SIGCHLD, &sa, nullptr);
-
     m_startupCmd = startupCmd;
     m_config = ConfigStore::load();
     m_palette = paletteForName(m_config.themeName);
@@ -105,7 +103,8 @@ bool Server::init(const std::string& startupCmd) {
     m_allocator = wlr_allocator_autocreate(m_backend, m_renderer);
     if (!m_allocator) return false;
 
-    wlr_compositor_create(m_display, 6, m_renderer);
+    m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    if (!m_compositor) return false;
     wlr_subcompositor_create(m_display);
     wlr_data_device_manager_create(m_display);
     wlr_primary_selection_v1_device_manager_create(m_display);
@@ -118,20 +117,32 @@ bool Server::init(const std::string& startupCmd) {
     m_bgLayer = wlr_scene_tree_create(&m_scene->tree);
     m_bottomLayer = wlr_scene_tree_create(&m_scene->tree);
     m_windowLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_unmanagedLayer = wlr_scene_tree_create(&m_scene->tree);
     m_topLayer = wlr_scene_tree_create(&m_scene->tree);
     m_overlayLayer = wlr_scene_tree_create(&m_scene->tree);
+    m_lockLayer = wlr_scene_tree_create(&m_scene->tree);
+    wlr_scene_node_set_enabled(&m_lockLayer->node, false);
 
     const bool customRendererReady = m_shaderRenderer.init(m_renderer, m_config.customShaderName);
 
     const bool okOut = m_outputs.init(
         m_display, m_backend, m_allocator, m_renderer, m_scene, m_bgLayer,
         m_palette, m_config.outputScales,
-        [this](CompositorOutput* out) { m_workspaces.relayoutOutput(out); },
+        [this](CompositorOutput* out) {
+            m_workspaces.relayoutOutput(out);
+            m_sessionLock.reconfigureOutputs();
+        },
         [this]() { broadcastIpcState(); },
         [this](CompositorOutput* out) -> bool {
-            return m_shaderRenderer.renderOutput(
-                out, m_bgLayer, m_bottomLayer, m_windowLayer, m_topLayer, m_overlayLayer,
+            m_workspaces.stepAnimations(out);
+            const bool ok = m_shaderRenderer.renderOutput(
+                out, m_bgLayer, m_bottomLayer, m_windowLayer, m_unmanagedLayer,
+                m_topLayer, m_overlayLayer, m_lockLayer, m_sessionLock.isLocked(),
                 m_workspaces, m_config, m_palette);
+            if (ok && m_workspaces.hasActiveTransition(out)) {
+                m_outputs.scheduleFrame(out->wl);
+            }
+            return ok;
         },
         [this](wlr_output* wlOut) { m_shaderRenderer.releaseOutput(wlOut); });
     if (!okOut) return false;
@@ -156,6 +167,24 @@ bool Server::init(const std::string& startupCmd) {
         return false;
     }
 
+    if (!m_sessionLock.init(
+            m_display, m_lockLayer,
+            [this](wlr_output* out) { return m_outputs.fullBox(out); },
+            [this](wlr_surface* surf) { m_input.focusSurface(surf); },
+            [this](bool locked) {
+                if (locked) {
+                    wlr_seat_keyboard_notify_clear_focus(m_input.seat());
+                } else {
+                    if (CompositorOutput* p = m_outputs.primaryOutput()) {
+                        m_workspaces.ensureValidFocus(p, m_input.seat(), false);
+                    }
+                }
+                m_outputs.scheduleFrame();
+            },
+            [this](wlr_output* out) { m_outputs.scheduleFrame(out); })) {
+        return false;
+    }
+
     m_xdgShell = wlr_xdg_shell_create(m_display, 5);
     if (!m_xdgShell) return false;
     m_newToplevelListener.attach(&m_xdgShell->events.new_toplevel, [this](void* data) {
@@ -174,12 +203,20 @@ bool Server::init(const std::string& startupCmd) {
         });
     }
 
+    m_xwayland.init(
+        m_display, m_compositor, m_input.seat(), m_unmanagedLayer,
+        [this](wlr_xwayland_surface* xs) {
+            m_workspaces.addXWaylandSurface(xs, m_input.seat(), m_input.cursorX(), m_input.cursorY());
+        },
+        [this](wlr_surface* surf) { m_input.focusSurface(surf); },
+        [this]() { m_outputs.scheduleFrame(); });
+
     const char* socket = wl_display_add_socket_auto(m_display);
     if (!socket) return false;
     m_socketName = socket;
     ::setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
 
-    m_ipc = std::make_unique<wm::IpcServer>([this](const QJsonObject& cmd) {
+    m_ipc = std::make_unique<IpcServer>([this](const QJsonObject& cmd) {
         handleIpcCommand(cmd);
     });
     m_ipc->setFdWatchCallback([this](int fd, bool added) {
@@ -223,7 +260,9 @@ int Server::run() {
         wlr_log(WLR_ERROR, "Failed to start wlroots backend");
         return 1;
     }
-    wlr_log(WLR_INFO, "lightwm-compositor running on WAYLAND_DISPLAY=%s", m_socketName.c_str());
+    wlr_log(WLR_INFO, "lightwm-compositor running on WAYLAND_DISPLAY=%s (DISPLAY=%s)",
+            m_socketName.c_str(),
+            m_xwayland.displayName().empty() ? "none" : m_xwayland.displayName().c_str());
 
     if (!m_startupCmd.empty()) {
         spawnCommand(m_startupCmd);
@@ -241,12 +280,25 @@ void Server::quit() {
 
 void Server::spawnCommand(const std::string& cmd) {
     if (cmd.empty()) return;
+    // Double-fork so detached children are reparented to init without setting SIGCHLD=SIG_IGN,
+    // which would break waitpid() inside Xwayland (e.g. xkbcomp) across execve().
     const pid_t pid = ::fork();
     if (pid == 0) {
         ::setsid();
-        ::setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
-        ::execl("/bin/sh", "/bin/sh", "-c", cmd.c_str(), nullptr);
-        ::_exit(127);
+        const pid_t inner = ::fork();
+        if (inner == 0) {
+            ::setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
+            const std::string xdisp = m_xwayland.displayName();
+            if (!xdisp.empty()) {
+                ::setenv("DISPLAY", xdisp.c_str(), 1);
+            }
+            ::execl("/bin/sh", "/bin/sh", "-c", cmd.c_str(), nullptr);
+            ::_exit(127);
+        }
+        ::_exit(0);
+    }
+    if (pid > 0) {
+        ::waitpid(pid, nullptr, 0);
     }
 }
 
@@ -284,11 +336,18 @@ void Server::broadcastIpcState() {
 }
 
 void Server::handleIpcCommand(const QJsonObject& cmd) {
+    if (m_sessionLock.isLocked()) return;
     const QString action = cmd.value(QStringLiteral("cmd")).toString();
     if (action == QStringLiteral("switch_workspace")) {
         m_workspaces.switchWorkspace(
             cmd.value(QStringLiteral("workspace")).toInt(1),
             m_input.seat(), m_input.hasExclusiveFocus());
+    } else if (action == QStringLiteral("swipe_workspace")) {
+        const int delta = cmd.value(QStringLiteral("delta")).toInt(1);
+        CompositorOutput* p = m_outputs.primaryOutput();
+        if (p) {
+            m_workspaces.switchWorkspace(p->activeWorkspace + delta, m_input.seat(), m_input.hasExclusiveFocus());
+        }
     } else if (action == QStringLiteral("toggle_float")) {
         m_workspaces.toggleFloatFocused(m_input.seat());
     } else if (action == QStringLiteral("close_focused")) {
