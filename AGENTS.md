@@ -17,7 +17,11 @@
 
 ## 2. Архитектура и структура репозитория
 
-Проект разделён на 4 CMake-таргета и скрипты сессии:
+> **ВАЖНО ПО КОДОВОЙ БАЗЕ:** проект находится в управляемом переезде от связки `river + lightwm-wm` к собственному модульному композитору `src/compositor/` (`lightwm-compositor` на `wlroots 0.20` + кастомные GLES-шейдеры). Пока переезд не завершён до Этапа 5, текущая рабочая сессия (`src/wm/`) сохраняется нетронутой.
+>
+> **Правило для новых модулей `src/compositor/`:** строго **1 модуль = 1 ответственность (~150–450 строк на файл)**, никаких монолитов на 2000+ строк. C99-заголовки `wlroots` подключать только через `WlrCompat.hpp`.
+
+Проект разделён на CMake-таргеты и скрипты сессии:
 
 1. **`protocols/` (`lightwm_protocols`, static lib)**
    - Генерирует C-код и клиентские заголовки через `wayland-scanner` из системных XML (`/usr/share/river-protocols/stable/*`, `/usr/share/wayland-protocols/*`) и vendored XML в `protocols/`:
@@ -46,7 +50,16 @@
 5. **`src/settings/` (`lightwm-settings`, executable, чистый Qt6 Quick)**
    - `SettingsBackend.hpp/.cpp` — чтение/сохранение `ConfigData`, отправка `reload_config` по IPC, получение `outputs` от WM, управление темами Qt/GTK и редактором шорткатов.
    - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
-6. **`packaging/` и `.copr/`**
+6. **`src/compositor/` (`lightwm-compositor`, целевой композитор на `wlroots 0.20` + GLES)**
+   - Разрабатывается поэтапно параллельно с `src/wm/` (проверяется вложенно через `WLR_BACKENDS=wayland ./build/src/compositor/lightwm-compositor`, без поломки живой сессии River).
+   - Целевая модульная структура:
+     - `WlrCompat.hpp` — C99/C++20 прослойка для заголовков `wlroots` (`class`/`namespace`-гварды, обёртки `wl_listener`).
+     - `Server.hpp/.cpp` — жизненный цикл `wl_display`, `wlr_backend`, `wlr_renderer` (GLES2), `wlr_allocator`, регистрация Wayland-протоколов (`xdg_shell`, `wlr_layer_shell_v1`, `ext_session_lock_v1`, позже `wlr_xwayland`) и `IpcServer`.
+     - `OutputPipeline.hpp/.cpp` — мониторы (`wlr_output`), дробный scale (`wlr_output_manager_v1`, `wlr_fractional_scale_manager_v1`), `usableRect`, `wlr_screencopy_manager_v1`, цикл кадра.
+     - `WorkspaceManager.hpp/.cpp` — модель окон (`WindowNode`: tiled / floating / fullscreen / анимации), воркспейсы `1..9`, фокус + переиспользование `LayoutEngine.cpp`.
+     - `InputController.hpp/.cpp` — `wlr_seat`, XKB-раскладки и шорткаты из `ConfigData`, курсор (`wlr_xcursor_manager`), move/resize мышью, `libinput`-настройки и жесты тачпада.
+     - `ShaderRenderer.hpp/.cpp` + `shaders/*.frag` — собственный GLES-пайплайн с offscreen FBO (`sceneTex` -> многопроходный Kawase blur `blurredTex`) и кастомными `.frag`-шейдерами (SDF-скругления, прозрачность окон и терминалов, эффект «жидкого стекла» / UV-рефракция с hot reload).
+7. **`packaging/` и `.copr/`**
    - `lightwm-session`, `lightwm-init`, `.desktop`-файлы, udev-правило для тачпада, `PKGBUILD`, `packaging/lightwm.spec` и `.copr/Makefile` (метод `make_srpm` для COPR).
 
 ---
@@ -67,7 +80,16 @@
 
 ---
 
-## 4. Что НЕ сделано / Что надо сделать (Roadmap & TODO)
+## 4. План миграции на собственный композитор (`src/compositor/`) и дорожная карта
+
+### Этапы разработки `lightwm-compositor` (`wlroots 0.20`)
+- **Этап 1 — Минимальный каркас `wlroots 0.20`**: `Server`, базовые `OutputPipeline` и `InputController`, `xdg_shell`, запуск в окне `WLR_BACKENDS=wayland`, фон, открытие `kitty`, фокус/клавиатура/мышь.
+- **Этап 2 — Тайлинг, воркспейсы и `lightwm-shell`**: перенос `LayoutEngine` + `IpcServer`, воркспейсы `1..9`, фокус/floating/move/resize/fullscreen, `wlr-layer-shell-v1`, `wlr-output-manager-v1`, запуск `lightwm-shell` и `lightwm-settings` внутри вложенного композитора.
+- **Этап 3 — Собственный GLES-рендер, скругления и прозрачность**: свой GLES FBO проход вместо штатного `wlr_scene`, SDF-скругления без артефактов, рамки, прозрачность неактивных/всех окон и терминалов.
+- **Этап 4 — Kawase Blur и кастомные `.frag` шейдеры («жидкое стекло»)**: пирамида FBO для blur, загрузка/hot-reload пользовательских `.frag` эффектов (UV-рефракция по SDF-градиенту + блик), настройки в `SettingsWindow.qml`.
+- **Этап 5 — Системная обвязка и переезд сессии**: `ext-session-lock-v1`, `wlr-screencopy-manager-v1`, XWayland, жесты тачпада, замена `river` на `lightwm-compositor` в `packaging/lightwm-session` и `lightwm.spec`, удаление `src/wm/`.
+
+### Остальные задачи (DE / Shell / Надёжность)
 
 - **Полноценная мультимониторность**:
   - `WindowManager` во многих местах (`onActionSwitchWorkspace`, `ensureValidFocusOnOutput`, `broadcastIpcState`, жесты) завязан на `primaryOutput()`. Нужна модель фокусируемого активного монитора (по курсору/фокусу).
