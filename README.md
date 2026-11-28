@@ -2,52 +2,52 @@
 
 [Русская версия](README.ru.md)
 
-LightWM is my own "out of the box" Wayland desktop environment written in **C++20** and **Qt 6 Quick (QML)**.
+Out of the box Wayland desktop environment on **C++20** and **Qt 6 Quick (QML)** made by someone who misses Hyprland vibes but somehow ended up building a whole DE instead of just installing dotfiles.
 
-I came from Hyprland and originally built LightWM on top of **River (0.5+)** so I wouldn't have to write a compositor from scratch. Over time I ran into River's limits (no native rounded window corners, no compositor-level blur behind windows, awkward client fullscreen/quirks), so alongside the stable River session I am building my own modular compositor (`lightwm-compositor`) on **wlroots 0.20** and custom GLES2 shaders.
+Originally the whole thing was glued onto **River (0.5+)** so nobody had to write a Wayland compositor from scratch. Turned out River has no native rounded corners (so ugly wallpaper-sampling corner overlays had to be hacked in) no compositor blur behind windows and plenty of weird fullscreen quirks. So while the regular River session is still the default stable thing a modular custom compositor `lightwm-compositor` on **wlroots 0.20** + custom GLES2 shaders is actively being built right next to it.
 
-## Current Status
+## Compositor Migration Status
 
-Right now the regular desktop session still launches through `river` + `lightwm-wm`, while `lightwm-compositor` already runs standalone (nested via `WLR_BACKENDS=wayland` or directly) through Stage 3 of the migration:
+Regular login session still runs `river` + `lightwm-wm` for now, though `lightwm-compositor` already boots on its own (or nested inside a window with `WLR_BACKENDS=wayland`) and Stage 3 of 5 is done:
 
-1. **Stage 1 (Done)**: Minimal `wlroots 0.20` core (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB keyboard, `Super + LMB/RMB` move/resize).
-2. **Stage 2 (Done)**: Dwindle BSP tiling (`LayoutEngine`), workspaces `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1`, and Unix IPC compatible with `lightwm-shell` and `lightwm-settings`.
-3. **Stage 3 (Done)**: Custom GLES2 offscreen-FBO renderer (`ShaderRenderer`) replacing stock `wlr_scene` rendering, anti-aliased SDF rounded corners and borders, plus configurable active/inactive window and terminal opacity.
-4. **Stage 4 (Planned)**: Multi-pass Kawase blur behind windows and hot-reloaded custom `.frag` shaders (liquid glass refraction, etc.).
-5. **Stage 5 (Planned)**: `ext-session-lock-v1`, XWayland, touchpad gestures, and switching `lightwm-session` over from River to `lightwm-compositor`.
+1. **Stage 1 (Done)**: minimal `wlroots 0.20` skeleton (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB layouts, `Super + LMB/RMB` move and resize).
+2. **Stage 2 (Done)**: Dwindle BSP tiling (`LayoutEngine`), workspaces `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1` and Unix IPC wired straight into `lightwm-shell` and `lightwm-settings`.
+3. **Stage 3 (Done)**: own GLES2 offscreen-FBO renderer (`ShaderRenderer`) replacing stock `wlr_scene`, smooth SDF rounded corners and borders without weird artifacts plus configurable opacity for active windows, inactive windows and terminals.
+4. **Stage 4 (Next)**: multi-pass Kawase blur behind transparent windows + hot-reloaded custom `.frag` shaders (liquid glass refraction stuff etc).
+5. **Stage 5 (Planned)**: `ext-session-lock-v1`, XWayland, touchpad gestures and flipping `lightwm-session` off River onto `lightwm-compositor` completely.
 
-## What Is Already Here
+## What Actually Works Here
 
-- **Tiling & Window Management**:
-  - Hyprland-style Dwindle BSP tiling, floating mode (`Super+V`), fullscreen (`Super+F`), directional focus (`Super+H/J/K/L`), `Super + LMB/RMB` move/resize, workspaces `1..9`.
-  - Smooth rounded window corners (`cornerRadius`): wallpaper-sampled corner overlays on River (`CornerDecorations`), and clean SDF shaders in `lightwm-compositor`.
-  - Per-window opacity in `lightwm-compositor`: separate sliders for active window, inactive windows, and terminals.
-- **Desktop Shell (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:
-  - Top bar with workspaces, active window title, keyboard layout indicator, SNI system tray, Wi-Fi (NetworkManager), Bluetooth (BlueZ), audio (PipeWire/Pulse), brightness, battery, and clock.
-  - Frosted-glass Gaussian Blur on panels and overlays (`ThemeSurface` via `zwlr_screencopy_manager_v1` + Qt `MultiEffect`).
-  - App launcher (`Super+R`) with search filtering and arrow-key navigation.
-  - Notification stack, volume/brightness OSD, area/full screenshots (`grim` + `wl-copy`), and native `ext-session-lock-v1` lockscreen (PAM).
-- **Live Settings App (`lightwm-settings`)**:
-  - Pure Qt6 Quick UI with 6 tabs: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
+- **WM & Tiling**:
+  - Hyprland-style Dwindle BSP tiling, floating mode (`Super+V`), fullscreen (`Super+F`), directional focus (`Super+H/J/K/L`), mouse move/resize (`Super + LMB/RMB`), workspaces `1..9`.
+  - Rounded window corners (`cornerRadius`): hacked onto River via `CornerDecorations` overlays sampling the wallpaper, and done properly in `lightwm-compositor` through GLES2 SDF shaders.
+  - Window opacity in `lightwm-compositor`: separate sliders for active window, inactive windows and terminals (`kitty`, `foot`, `alacritty` and friends).
+- **Shell (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:
+  - Top bar with workspaces, active window title, keyboard layout, SNI tray, Wi-Fi (NetworkManager), Bluetooth (BlueZ), volume (PipeWire/Pulse), brightness, battery and clock.
+  - Frosted glass Gaussian Blur on panels and overlays (`ThemeSurface` via `zwlr_screencopy_manager_v1` + Qt `MultiEffect`).
+  - App launcher (`Super+R`) with filtering and arrow keys.
+  - Notification stack, audio/brightness OSD, region/screen screenshots (`grim` + `wl-copy`) and native `ext-session-lock-v1` lockscreen (PAM).
+- **Settings App (`lightwm-settings`)**:
+  - Pure Qt6 Quick without `QtWidgets`, 6 tabs: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
   - Fractional display scaling via `wlr-output-management-v1`.
-  - Live GTK3/GTK4, Qt5/Qt6 (`qt6ct`/`qt5ct`/`kdeglobals`), icon theme, cursor theme/size, and `color-scheme` switcher (`ToolkitTheme`).
-  - Interactive shortcut recorder, custom command bindings, and default terminal selector.
+  - Live switching for GTK3/GTK4, Qt5/Qt6 (`qt6ct`/`qt5ct`/`kdeglobals`), icon themes, cursor theme/size and `color-scheme` (`ToolkitTheme`).
+  - Shortcut recorder, custom shell commands and default terminal picker.
 
-## Built-in Themes & Wallpapers
+## Built-in Themes
 
-- **Pine (Dark)**: Slate gray surfaces with pine-green accents.
-- **Cream (Light)**: Warm cream (`#FFFDD0`) with butter-yellow accents (`#FFEC8B`).
-- Custom wallpaper image support (`fill`, `fit`, `stretch`, `center`) with theme gradient fallback.
+- **Pine (Dark)**: slate gray surfaces with pine green accents.
+- **Cream (Light)**: warm cream (`#FFFDD0`) with butter yellow accents (`#FFEC8B`).
+- Custom wallpaper images (`fill`, `fit`, `stretch`, `center`) or built-in theme gradient when no image is set.
 
-## Default Shortcuts
+## Default Keybinds
 
 | Shortcut | Action |
 | --- | --- |
-| `Super + Q` | Open terminal (configurable) |
-| `Super + R` | Toggle app launcher |
+| `Super + Q` | Terminal (pick whichever in settings) |
+| `Super + R` | Toggle launcher |
 | `Super + C` | Close focused window |
-| `Super + V` | Toggle floating mode |
-| `Super + F` | Toggle fullscreen |
+| `Super + V` | Toggle floating |
+| `Super + F` | Fullscreen |
 | `Super + H / J / K / L` | Focus left / down / up / right |
 | `Super + 1..9` | Switch workspace |
 | `Super + Shift + 1..9` | Move window to workspace |
@@ -55,16 +55,16 @@ Right now the regular desktop session still launches through `river` + `lightwm-
 | `Super + Shift + L` | Lock screen |
 | `Print` | Screenshot overlay |
 
-All main shortcuts (and custom commands) can be edited live in `lightwm-settings` or `~/.config/lightwm/config.json`.
+Main shortcuts and custom commands can be changed live in `lightwm-settings` or directly in `~/.config/lightwm/config.json`.
 
-## Architecture
+## Moving Parts Inside
 
 - `lightwm-session` / `lightwm-init`: Wayland session entrypoint (`/usr/share/wayland-sessions/lightwm.desktop`).
-- `lightwm_core`: Config store (`~/.config/lightwm/config.json`), palettes (`Theme`), toolkit theme sync (`ToolkitTheme`), and IPC socket definitions.
-- `lightwm-wm`: C++20 `river-window-management-v1` WM client for the current River session.
-- `lightwm-compositor`: Modular `wlroots 0.20` + GLES2 compositor (`OutputPipeline`, `LayerShell`, `WorkspaceManager`, `InputController`, `ShaderRenderer` + `shaders/*.vert|*.frag`).
-- `lightwm-shell`: Unified Qt6 Quick + `LayerShellQt` desktop shell.
-- `lightwm-settings`: Pure Qt6 Quick settings app.
+- `lightwm_core`: config loader/saver (`~/.config/lightwm/config.json`), palettes (`Theme`), GTK/Qt sync (`ToolkitTheme`) and IPC socket paths.
+- `lightwm-wm`: C++20 `river-window-management-v1` client keeping the River session alive for now.
+- `lightwm-compositor`: modular `wlroots 0.20` + GLES2 compositor (`OutputPipeline`, `LayerShell`, `WorkspaceManager`, `InputController`, `ShaderRenderer` + `shaders/*.vert|*.frag`).
+- `lightwm-shell`: Qt6 Quick + `LayerShellQt` desktop shell.
+- `lightwm-settings`: Qt6 Quick settings app.
 
 ## Install / Build
 
@@ -84,15 +84,15 @@ sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config \
   qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtwayland-devel \
   layer-shell-qt-devel wayland-devel wayland-protocols-devel libxkbcommon-devel \
   pulseaudio-libs-devel pam-devel libinput-devel systemd-devel grim wl-clipboard
-# Plus river >= 0.5.0 and river-protocols-devel for the current River session target
+# Plus river >= 0.5.0 and river-protocols-devel for the current River target
 ```
 
 #### Arch Linux
 ```bash
-# Package build:
+# Build package directly:
 cd packaging && makepkg -si
 
-# Or dependencies manually:
+# Or pull deps manually:
 sudo pacman -S --needed cmake ninja river qt6-base qt6-declarative qt6-wayland \
   layer-shell-qt wayland wayland-protocols wlroots pixman mesa libxkbcommon \
   libpulse pam libinput grim wl-clipboard
@@ -106,7 +106,7 @@ sudo xbps-install -S cmake ninja pkg-config river qt6-base-devel qt6-declarative
   libinput-devel eudev-libudev-devel grim wl-clipboard
 ```
 
-### Compile & Install
+### Build & Install
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -114,9 +114,9 @@ cmake --build build
 sudo cmake --install build
 ```
 
-### Testing `lightwm-compositor` Nested
+### Poke `lightwm-compositor` Nested
 
-You can test the new `wlroots 0.20` compositor safely inside an existing Wayland session:
+To test the `wlroots 0.20` compositor safely in a window inside an existing Wayland session:
 
 ```bash
 WLR_BACKENDS=wayland ./build/src/compositor/lightwm-compositor -s "./build/src/shell/lightwm-shell"

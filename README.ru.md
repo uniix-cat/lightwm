@@ -2,68 +2,68 @@
 
 [English](README.md)
 
-LightWM это мое Wayland-окружение рабочего стола "из коробки" на **C++20** и **Qt 6 Quick (QML)**.
+Wayland-окружение рабочего стола "из коробки" на **C++20** и **Qt 6 Quick (QML)** которое началось с желания получить вайб Hyprland без возни с дотфайлами а в итоге выросло в полноценный DE и собственный композитор.
 
-Я раньше сидел на Hyprland, а когда собирал это окружение, выбрал **River (0.5+)** как основу, чтобы не писать композитор с нуля. В итоге уперся в ограничения самого River: нативных скругленных углов окон нет (пришлось городить костыль с подстановкой обоев), блюра под прозрачными окнами нет, да и с фуллскрином/декорациями вылезали странные баги. Поэтому сейчас параллельно со стабильной сессией на River я поэтапно пилю свой модульный композитор `lightwm-compositor` на **wlroots 0.20** и кастомных GLES2-шейдерах.
+Изначально всё сидело поверх **River (0.5+)** потому что писать композитор с нуля звучало как лишняя головная боль. Оказалось что River сам подкидывает веселья: скругленных углов у окон нет (пришлось городить дикий костыль с оверлеями которые сэмплируют обои под каждым углом), блюра под прозрачными окнами тоже нет плюс странные приколы с фуллскрином и декорациями. Поэтому пока обычная сессия продолжает жить на River рядом с ней потихоньку пишется свой модульный композитор `lightwm-compositor` на **wlroots 0.20** и кастомных GLES2-шейдерах.
 
-## Текущий статус переезда на свой композитор
+## Как там переезд на свой композитор
 
-Обычная сессия пока запускается через `river` + `lightwm-wm`, но `lightwm-compositor` уже работает отдельно (и в окне через `WLR_BACKENDS=wayland`, и сам по себе). Сейчас готово 3 этапа из 5:
+Обычный вход в систему пока запускает `river` + `lightwm-wm`, но `lightwm-compositor` уже работает сам по себе (и вложенно в окне через `WLR_BACKENDS=wayland`). Из 5 этапов сейчас готовы 3:
 
-1. **Этап 1 (Готово)**: минимальный каркас на `wlroots 0.20` (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB-раскладки, перемещение и ресайз через `Super + ЛКМ/ПКМ`).
-2. **Этап 2 (Готово)**: Dwindle BSP тайлинг (`LayoutEngine`), воркспейсы `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1` и Unix IPC, совместимый с `lightwm-shell` и `lightwm-settings`.
-3. **Этап 3 (Готово)**: свой рендер на GLES2 через offscreen FBO (`ShaderRenderer`) вместо стандартного `wlr_scene`, сглаженные SDF-скругления окон и рамок, а также настройка прозрачности для активного окна, неактивных окон и терминалов.
-4. **Этап 4 (В планах)**: многопроходный Kawase blur под окнами и загрузка кастомных `.frag` шейдеров с hot-reload (например, эффект "жидкого стекла").
+1. **Этап 1 (Готово)**: базовый каркас на `wlroots 0.20` (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB-раскладки, перетаскивание и ресайз через `Super + ЛКМ/ПКМ`).
+2. **Этап 2 (Готово)**: Dwindle BSP тайлинг (`LayoutEngine`), воркспейсы `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1` и тот же Unix IPC сокет для `lightwm-shell` и `lightwm-settings`.
+3. **Этап 3 (Готово)**: свой рендер на GLES2 через offscreen FBO (`ShaderRenderer`) вместо стандартного `wlr_scene`, нормальные сглаженные SDF-скругления окон и рамок без черных дыр по углам плюс настройка прозрачности для активного окна, неактивных окон и терминалов.
+4. **Этап 4 (Дальше)**: многопроходный Kawase blur под прозрачными окнами и свои `.frag` шейдеры с hot-reload (чтобы можно было крутить всякое "жидкое стекло" и прочие эффекты).
 5. **Этап 5 (В планах)**: `ext-session-lock-v1`, XWayland, жесты тачпада и полный перевод `lightwm-session` с River на `lightwm-compositor`.
 
-## Что уже реализовано
+## Что уже есть
 
 - **Оконный менеджер и тайлинг**:
-  - Dwindle BSP тайлинг в стиле Hyprland, floating-режим (`Super+V`), fullscreen (`Super+F`), фокус по направлениям (`Super+H/J/K/L`), таскание/ресайз мышью (`Super + ЛКМ/ПКМ`), воркспейсы `1..9`.
-  - Скругление углов окон (`cornerRadius`): в текущей сессии на River через оверлеи `CornerDecorations` с сэмплированием обоев, а в `lightwm-compositor` по-честному через GLES2 SDF-шейдеры.
-  - Прозрачность окон в `lightwm-compositor`: раздельные ползунки для активного окна, неактивных окон и терминалов (`kitty`, `foot`, `alacritty` и др.).
+  - Dwindle BSP тайлинг как в Hyprland, floating-режим (`Super+V`), fullscreen (`Super+F`), фокус по сторонам (`Super+H/J/K/L`), таскание/ресайз мышью (`Super + ЛКМ/ПКМ`), воркспейсы `1..9`.
+  - Скругление углов (`cornerRadius`): на текущей сессии под River через накладки `CornerDecorations` с подстановкой обоев, а в новом `lightwm-compositor` честно и красиво через GLES2 SDF-шейдеры.
+  - Прозрачность окон в `lightwm-compositor`: отдельные ползунки для активного окна, неактивных окон и терминалов (`kitty`, `foot`, `alacritty` и так далее).
 - **Шелл (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:
-  - Верхняя панель с воркспейсами, заголовком активного окна, раскладкой клавиатуры, SNI-треем, Wi-Fi (NetworkManager), Bluetooth (BlueZ), громкостью (PipeWire/Pulse), яркостью, батареей и часами.
-  - Матовое стекло (Gaussian Blur) на панелях и попапах (`ThemeSurface` поверх `zwlr_screencopy_manager_v1` и Qt `MultiEffect`).
+  - Верхняя панель: воркспейсы, заголовок активного окна, текущая раскладка, SNI-трей, Wi-Fi (NetworkManager), Bluetooth (BlueZ), звук (PipeWire/Pulse), яркость, батарея и часы.
+  - Матовое стекло (Gaussian Blur) на панелях и оверлеях (`ThemeSurface` через `zwlr_screencopy_manager_v1` + Qt `MultiEffect`).
   - Лаунчер приложений (`Super+R`) с поиском и навигацией стрелками.
-  - Стек уведомлений, OSD громкости и яркости, скриншоты области и экрана (`grim` + `wl-copy`), нативный локскрин на `ext-session-lock-v1` + PAM.
+  - Уведомления, OSD громкости и яркости, скриншоты области/экрана (`grim` + `wl-copy`), нативный локскрин на `ext-session-lock-v1` + PAM.
 - **Настройки (`lightwm-settings`)**:
   - Чистый Qt6 Quick без `QtWidgets`, 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
-  - Дробный скейлинг мониторов через `wlr-output-management-v1`.
-  - Переключение тем GTK3/GTK4, Qt5/Qt6 (`qt6ct`/`qt5ct`/`kdeglobals`), иконок, курсора и `color-scheme` прямо из настроек (`ToolkitTheme`).
-  - Редактор хоткеев с записью комбинаций, добавлением своих команд и выбором терминала по умолчанию.
+  - Дробное масштабирование экранов через `wlr-output-management-v1`.
+  - Живое переключение тем GTK3/GTK4, Qt5/Qt6 (`qt6ct`/`qt5ct`/`kdeglobals`), иконок, курсора и `color-scheme` прямо из интерфейса (`ToolkitTheme`).
+  - Редактор хоткеев с записью комбинаций, своими командами и выбором терминала по умолчанию.
 
 ## Встроенные темы и обои
 
-- **Pine (Темная)**: серо-графитовые поверхности с хвойно-зелеными акцентами.
-- **Cream (Светлая)**: теплый кремовый фон (`#FFFDD0`) с мягким желтым акцентом (`#FFEC8B`).
-- Поддержка любых картинок на рабочий стол (`fill`, `fit`, `stretch`, `center`), либо встроенный градиент темы.
+- **Pine (Темная)**: серо-графитовая палитра с хвойно-зеленым акцентом.
+- **Cream (Светлая)**: теплый кремовый фон (`#FFFDD0`) и мягкий желтый акцент (`#FFEC8B`).
+- Свои обои (`fill`, `fit`, `stretch`, `center`) либо встроенный градиент темы если картинка не выбрана.
 
 ## Горячие клавиши по умолчанию
 
-| Комбинация | Действие |
+| Комбинация | Что делает |
 | --- | --- |
 | `Super + Q` | Открыть терминал (выбирается в настройках) |
-| `Super + R` | Открыть / закрыть лаунчер |
+| `Super + R` | Лаунчер |
 | `Super + C` | Закрыть активное окно |
-| `Super + V` | Переключить floating-режим |
-| `Super + F` | Развернуть на весь экран (fullscreen) |
+| `Super + V` | Плавающее окно туда-сюда |
+| `Super + F` | Фуллскрин |
 | `Super + H / J / K / L` | Фокус влево / вниз / вверх / вправо |
 | `Super + 1..9` | Переключить воркспейс |
-| `Super + Shift + 1..9` | Перенести окно на воркспейс |
-| `Super + ЛКМ / ПКМ` | Переместить / изменить размер окна |
-| `Super + Shift + L` | Заблокировать экран |
-| `Print` | Сделать скриншот |
+| `Super + Shift + 1..9` | Перекинуть окно на воркспейс |
+| `Super + ЛКМ / ПКМ` | Таскать / ресайзить окно |
+| `Super + Shift + L` | Локскрин |
+| `Print` | Скриншот |
 
-Все основные хоткеи и кастомные команды можно поменять в `lightwm-settings` или вручную в `~/.config/lightwm/config.json`.
+Все основные комбинации и кастомные команды крутятся на лету в `lightwm-settings` или руками в `~/.config/lightwm/config.json`.
 
-## Архитектура
+## Из чего состоит
 
-- `lightwm-session` / `lightwm-init`: точка входа Wayland-сессии (`/usr/share/wayland-sessions/lightwm.desktop`).
-- `lightwm_core`: чтение/сохранение `~/.config/lightwm/config.json`, палитры (`Theme`), применение тем GTK/Qt (`ToolkitTheme`) и описание IPC-сокета.
+- `lightwm-session` / `lightwm-init`: запуск Wayland-сессии (`/usr/share/wayland-sessions/lightwm.desktop`).
+- `lightwm_core`: конфиг (`~/.config/lightwm/config.json`), палитры (`Theme`), синхронизация тем GTK/Qt (`ToolkitTheme`) и пути IPC-сокета.
 - `lightwm-wm`: клиент `river-window-management-v1` на C++20 для текущей сессии на River.
-- `lightwm-compositor`: собственный модульный композитор на `wlroots 0.20` и GLES2 (`OutputPipeline`, `LayerShell`, `WorkspaceManager`, `InputController`, `ShaderRenderer` + `shaders/*.vert|*.frag`).
-- `lightwm-shell`: единый Qt6 Quick + `LayerShellQt` шелл.
+- `lightwm-compositor`: новый модульный композитор на `wlroots 0.20` и GLES2 (`OutputPipeline`, `LayerShell`, `WorkspaceManager`, `InputController`, `ShaderRenderer` + `shaders/*.vert|*.frag`).
+- `lightwm-shell`: Qt6 Quick + `LayerShellQt` панель, лаунчер, локскрин и всё остальное.
 - `lightwm-settings`: приложение настроек на Qt6 Quick.
 
 ## Установка и сборка
@@ -92,7 +92,7 @@ sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config \
 # Собрать и поставить пакет:
 cd packaging && makepkg -si
 
-# Либо зависимости вручную:
+# Либо зависимости руками:
 sudo pacman -S --needed cmake ninja river qt6-base qt6-declarative qt6-wayland \
   layer-shell-qt wayland wayland-protocols wlroots pixman mesa libxkbcommon \
   libpulse pam libinput grim wl-clipboard
@@ -114,9 +114,9 @@ cmake --build build
 sudo cmake --install build
 ```
 
-### Как пощупать `lightwm-compositor` в окне
+### Запустить `lightwm-compositor` в окне
 
-Новый композитор можно запустить вложенно прямо внутри текущей Wayland-сессии:
+Можно потыкать новый композитор прямо внутри текущей Wayland-сессии ничего не ломая:
 
 ```bash
 WLR_BACKENDS=wayland ./build/src/compositor/lightwm-compositor -s "./build/src/shell/lightwm-shell"
