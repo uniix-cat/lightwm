@@ -48,6 +48,11 @@ Server::~Server() {
         wl_event_source_remove(m_sigtermSource);
         m_sigtermSource = nullptr;
     }
+    if (m_shaderWatchSource) {
+        wl_event_source_remove(m_shaderWatchSource);
+        m_shaderWatchSource = nullptr;
+    }
+    m_shaderWatcher.shutdown();
 
     if (m_display) {
         wl_display_destroy_clients(m_display);
@@ -116,7 +121,7 @@ bool Server::init(const std::string& startupCmd) {
     m_topLayer = wlr_scene_tree_create(&m_scene->tree);
     m_overlayLayer = wlr_scene_tree_create(&m_scene->tree);
 
-    const bool customRendererReady = m_shaderRenderer.init(m_renderer);
+    const bool customRendererReady = m_shaderRenderer.init(m_renderer, m_config.customShaderName);
 
     const bool okOut = m_outputs.init(
         m_display, m_backend, m_allocator, m_renderer, m_scene, m_bgLayer,
@@ -194,6 +199,21 @@ bool Server::init(const std::string& startupCmd) {
     m_sigintSource = wl_event_loop_add_signal(loop, SIGINT, onSignal, this);
     m_sigtermSource = wl_event_loop_add_signal(loop, SIGTERM, onSignal, this);
 
+    m_shaderWatcher.init([this]() {
+        if (m_shaderRenderer.reloadShaders(m_config.customShaderName)) {
+            m_outputs.scheduleFrame();
+        }
+    });
+    if (m_shaderWatcher.watchFd() >= 0) {
+        m_shaderWatchSource = wl_event_loop_add_fd(
+            loop, m_shaderWatcher.watchFd(), WL_EVENT_READABLE,
+            [](int, uint32_t, void* data) -> int {
+                static_cast<Server*>(data)->m_shaderWatcher.handleReadable();
+                return 0;
+            },
+            this);
+    }
+
     broadcastIpcState();
     return true;
 }
@@ -235,13 +255,18 @@ void Server::spawnTerminal() {
 }
 
 void Server::reloadConfig() {
+    const QString prevShader = m_config.customShaderName;
     m_config = ConfigStore::load();
     m_palette = paletteForName(m_config.themeName);
     ToolkitTheme::applyToProcessEnvironment(m_config);
+    if (m_config.customShaderName != prevShader) {
+        m_shaderRenderer.reloadShaders(m_config.customShaderName);
+    }
     m_outputs.setPalette(m_palette);
     m_outputs.applyDesiredScales(m_config.outputScales);
     m_workspaces.applyConfig(m_config, m_palette);
     m_input.applyConfig(m_config);
+    m_outputs.scheduleFrame();
     broadcastIpcState();
 }
 

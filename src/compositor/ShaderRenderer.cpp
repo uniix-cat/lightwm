@@ -2,14 +2,12 @@
 #include "compositor/OutputPipeline.hpp"
 #include "compositor/WorkspaceManager.hpp"
 
-#include <QFile>
-#include <QFileInfo>
 #include <GLES2/gl2ext.h>
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
-#include <unistd.h>
+#include <vector>
 
 namespace lightwm::comp {
 
@@ -23,12 +21,14 @@ uniform vec4 uSrcUv;
 uniform vec2 uClipOrigin;
 varying vec2 vUv;
 varying vec2 vLocalPos;
+varying vec2 vScreenUv;
 void main() {
     vec2 px = uRect.xy + aPos * uRect.zw;
     vec2 ndc = (px / uViewport) * 2.0 - 1.0;
     gl_Position = vec4(ndc, 0.0, 1.0);
     vUv = uSrcUv.xy + aPos * uSrcUv.zw;
     vLocalPos = px - uClipOrigin;
+    vScreenUv = px / uViewport;
 }
 )";
 
@@ -41,12 +41,19 @@ uniform samplerExternalOES uTex;
 precision mediump float;
 uniform sampler2D uTex;
 #endif
+uniform sampler2D uBlurTex;
+uniform sampler2D uSceneTex;
 uniform vec2 uClipSize;
 uniform float uRadius;
 uniform float uOpacity;
 uniform float uForceOpaque;
+uniform float uTime;
+uniform float uEffectStrength;
+uniform float uWindowBlurEnabled;
+uniform float uHasBackdrop;
 varying vec2 vUv;
 varying vec2 vLocalPos;
+varying vec2 vScreenUv;
 float sdRoundedBox(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + r;
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
@@ -55,13 +62,18 @@ void main() {
     vec4 col = texture2D(uTex, vUv);
     if (uForceOpaque > 0.5) col.a = 1.0;
     float mask = 1.0;
-    if (uClipSize.x > 0.0 && uClipSize.y > 0.0 && uRadius > 0.0) {
-        vec2 halfSize = 0.5 * uClipSize;
-        float r = min(uRadius, min(halfSize.x, halfSize.y));
-        float dist = sdRoundedBox(vLocalPos - halfSize, halfSize, r);
-        mask = 1.0 - smoothstep(-0.6, 0.6, dist);
+    if (uClipSize.x > 0.0 && uClipSize.y > 0.0) {
+        vec2 h = 0.5 * uClipSize;
+        float r = (uRadius > 0.0) ? min(uRadius, min(h.x, h.y)) : 0.0;
+        float d = sdRoundedBox(vLocalPos - h, h, r);
+        mask = (uRadius > 0.0) ? (1.0 - smoothstep(-0.6, 0.6, d)) : step(d, 0.5);
     }
-    gl_FragColor = col * (uOpacity * mask);
+    vec4 fg = col * uOpacity;
+    if (uHasBackdrop > 0.5 && uWindowBlurEnabled > 0.5 && fg.a < 0.999) {
+        vec4 bg = texture2D(uBlurTex, clamp(vScreenUv, 0.001, 0.999));
+        fg = vec4(fg.rgb + bg.rgb * (1.0 - fg.a), 1.0);
+    }
+    gl_FragColor = fg * mask;
 }
 )";
 
@@ -78,15 +90,14 @@ float sdRoundedBox(vec2 p, vec2 b, float r) {
 }
 void main() {
     if (uBorderWidth <= 0.0 || uBoxSize.x <= 0.0 || uBoxSize.y <= 0.0) discard;
-    vec2 halfInner = 0.5 * uBoxSize;
-    vec2 p = vLocalPos - halfInner;
-    float innerR = (uRadius > 0.0) ? min(uRadius, min(halfInner.x, halfInner.y)) : 0.0;
+    vec2 h = 0.5 * uBoxSize;
+    float innerR = (uRadius > 0.0) ? min(uRadius, min(h.x, h.y)) : 0.0;
     float outerR = (uRadius > 0.0) ? (innerR + uBorderWidth) : 0.0;
-    float dInner = sdRoundedBox(p, halfInner, innerR);
-    float dOuter = sdRoundedBox(p, halfInner + vec2(uBorderWidth), outerR);
-    float alpha = (1.0 - smoothstep(-0.6, 0.6, dOuter)) * smoothstep(-0.6, 0.6, dInner);
-    if (alpha <= 0.001) discard;
-    gl_FragColor = uBorderColor * alpha;
+    float dIn = sdRoundedBox(vLocalPos - h, h, innerR);
+    float dOut = sdRoundedBox(vLocalPos - h, h + vec2(uBorderWidth), outerR);
+    float a = (1.0 - smoothstep(-0.6, 0.6, dOut)) * smoothstep(-0.6, 0.6, dIn);
+    if (a <= 0.001) discard;
+    gl_FragColor = uBorderColor * a;
 }
 )";
 
@@ -94,9 +105,7 @@ constexpr const char* kFallbackBlitFrag = R"(
 precision mediump float;
 uniform sampler2D uTex;
 varying vec2 vUv;
-void main() {
-    gl_FragColor = texture2D(uTex, vUv);
-}
+void main() { gl_FragColor = texture2D(uTex, vUv); }
 )";
 
 class EglContextGuard {
@@ -134,11 +143,9 @@ bool isTerminalView(const ToplevelView* view, const QString& configuredTerminal)
     if (!view || !view->xdgToplevel || !view->xdgToplevel->app_id) return false;
     const QString appId = QString::fromUtf8(view->xdgToplevel->app_id).toLower();
     if (appId.isEmpty()) return false;
-
-    const QString cfgTerm = QFileInfo(configuredTerminal).fileName().toLower();
-    if (!cfgTerm.isEmpty() && appId.contains(cfgTerm)) {
-        return true;
-    }
+    const QString cfgTerm = QString::fromStdString(
+        std::filesystem::path(configuredTerminal.toStdString()).filename().string()).toLower();
+    if (!cfgTerm.isEmpty() && appId.contains(cfgTerm)) return true;
     for (const char* k : {"kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "xterm", "urxvt", "st"}) {
         if (appId.contains(QLatin1String(k))) return true;
     }
@@ -184,9 +191,20 @@ struct WindowBufferVisitCtx {
     float clipH = 0.0f;
     float radiusPx = 0.0f;
     float opacity = 1.0f;
+    bool hasBackdrop = false;
+    GLuint blurTex = 0;
+    GLuint sceneTex = 0;
+    float timeSec = 0.0f;
+    const ConfigData* config = nullptr;
     float viewW = 1.0f;
     float viewH = 1.0f;
-    bool drawPopups = false;
+};
+
+struct DrawnRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
 };
 
 } // namespace
@@ -195,7 +213,7 @@ ShaderRenderer::~ShaderRenderer() {
     shutdown();
 }
 
-bool ShaderRenderer::init(wlr_renderer* renderer) {
+bool ShaderRenderer::init(wlr_renderer* renderer, const QString& activeEffectName) {
     shutdown();
     if (!renderer || !wlr_renderer_is_gles2(renderer)) {
         wlr_log(WLR_INFO, "ShaderRenderer disabled: renderer is not GLES2");
@@ -207,11 +225,10 @@ bool ShaderRenderer::init(wlr_renderer* renderer) {
     if (!m_wlrEgl) return false;
     m_eglDisplay = wlr_egl_get_display(m_wlrEgl);
     m_eglContext = wlr_egl_get_context(m_wlrEgl);
-    if (m_eglDisplay == EGL_NO_DISPLAY || m_eglContext == EGL_NO_CONTEXT) {
-        return false;
-    }
+    if (m_eglDisplay == EGL_NO_DISPLAY || m_eglContext == EGL_NO_CONTEXT) return false;
 
     m_hasExternalOes = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external");
+    m_activeEffect = activeEffectName.isEmpty() ? QStringLiteral("none") : activeEffectName;
 
     EglContextGuard guard(m_eglDisplay, m_eglContext);
     if (!guard.ok()) {
@@ -219,25 +236,25 @@ bool ShaderRenderer::init(wlr_renderer* renderer) {
         return false;
     }
 
-    static constexpr GLfloat kQuadVerts[8] = {
-        0.0f, 0.0f,
-        1.0f, 0.0f,
-        0.0f, 1.0f,
-        1.0f, 1.0f,
-    };
+    static constexpr GLfloat kQuadVerts[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
     glGenBuffers(1, &m_quadVbo);
     glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    if (!compileAllPrograms()) {
+    if (!compileCorePrograms(m_activeEffect)) {
         shutdown();
         return false;
     }
+    m_blur.init([this](const char* file, const char* fallback) {
+        return m_shaderLoader.loadBaseShader(file, fallback);
+    });
 
     m_ready = true;
-    wlr_log(WLR_INFO, "ShaderRenderer GLES2 FBO pipeline initialized (external_oes=%s)",
-            m_hasExternalOes ? "yes" : "no");
+    wlr_log(WLR_INFO, "ShaderRenderer GLES2 pipeline ready (effect=%s, external_oes=%s, kawase=%s)",
+            m_activeEffect.toUtf8().constData(),
+            m_hasExternalOes ? "yes" : "no",
+            m_blur.isReady() ? "yes" : "no");
     return true;
 }
 
@@ -245,6 +262,7 @@ void ShaderRenderer::shutdown() {
     if (m_eglDisplay != EGL_NO_DISPLAY && m_eglContext != EGL_NO_CONTEXT) {
         EglContextGuard guard(m_eglDisplay, m_eglContext);
         if (guard.ok()) {
+            m_blur.shutdown();
             for (auto& [out, fbo] : m_outputFbos) {
                 (void)out;
                 destroyOutputFbo(fbo);
@@ -269,38 +287,50 @@ void ShaderRenderer::shutdown() {
 
 void ShaderRenderer::releaseOutput(wlr_output* output) {
     auto it = m_outputFbos.find(output);
-    if (it == m_outputFbos.end()) return;
     if (m_eglDisplay != EGL_NO_DISPLAY && m_eglContext != EGL_NO_CONTEXT) {
         EglContextGuard guard(m_eglDisplay, m_eglContext);
         if (guard.ok()) {
-            destroyOutputFbo(it->second);
+            m_blur.releaseOutput(output);
+            if (it != m_outputFbos.end()) {
+                destroyOutputFbo(it->second);
+            }
         }
     }
-    m_outputFbos.erase(it);
+    if (it != m_outputFbos.end()) m_outputFbos.erase(it);
 }
 
-std::string ShaderRenderer::loadShaderSource(const char* filename, const char* fallback) const {
-    QString exeDir;
-    char exeBuf[4096]{};
-    const ssize_t len = ::readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
-    if (len > 0) {
-        exeBuf[len] = '\0';
-        exeDir = QString::fromStdString(std::filesystem::path(exeBuf).parent_path().string());
+bool ShaderRenderer::reloadShaders(const QString& activeEffectName) {
+    if (!m_ready || m_eglDisplay == EGL_NO_DISPLAY || m_eglContext == EGL_NO_CONTEXT) return false;
+    const QString next = activeEffectName.isEmpty() ? QStringLiteral("none") : activeEffectName;
+
+    EglContextGuard guard(m_eglDisplay, m_eglContext);
+    if (!guard.ok()) return false;
+
+    const std::string vert = m_shaderLoader.loadBaseShader("quad.vert", kFallbackQuadVert);
+    const std::string frag = m_shaderLoader.buildSurfaceFragSource(next, kFallbackSurfaceFrag);
+
+    GlProgram next2d{};
+    if (!linkProgram(next2d, vert, frag)) {
+        wlr_log(WLR_ERROR, "Keeping previous shaders after compile error in effect '%s'",
+                next.toUtf8().constData());
+        return false;
     }
 
-    const std::array<QString, 3> candidates = {
-        exeDir.isEmpty() ? QString() : (exeDir + QStringLiteral("/shaders/") + QLatin1String(filename)),
-        QStringLiteral("/usr/share/lightwm/shaders/") + QLatin1String(filename),
-        QStringLiteral("/home/ucat/lightwm/src/compositor/shaders/") + QLatin1String(filename),
-    };
-    for (const QString& path : candidates) {
-        if (path.isEmpty()) continue;
-        QFile f(path);
-        if (f.exists() && f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            return f.readAll().toStdString();
-        }
+    GlProgram nextOes{};
+    if (m_hasExternalOes && !linkProgram(nextOes, vert, std::string("#define USE_EXTERNAL_OES\n") + frag)) {
+        destroyProgram(next2d);
+        wlr_log(WLR_ERROR, "Keeping previous shaders after OES compile error in effect '%s'",
+                next.toUtf8().constData());
+        return false;
     }
-    return fallback ? std::string(fallback) : std::string();
+
+    destroyProgram(m_surface2d);
+    destroyProgram(m_surfaceOes);
+    m_surface2d = next2d;
+    m_surfaceOes = nextOes;
+    m_activeEffect = next;
+    wlr_log(WLR_INFO, "Hot-reloaded window shader effect '%s'", m_activeEffect.toUtf8().constData());
+    return true;
 }
 
 GLuint ShaderRenderer::compileShader(GLenum type, const std::string& source) {
@@ -359,25 +389,28 @@ bool ShaderRenderer::linkProgram(GlProgram& prog, const std::string& vertSrc, co
     prog.uRadius = glGetUniformLocation(program, "uRadius");
     prog.uOpacity = glGetUniformLocation(program, "uOpacity");
     prog.uForceOpaque = glGetUniformLocation(program, "uForceOpaque");
+    prog.uTime = glGetUniformLocation(program, "uTime");
+    prog.uEffectStrength = glGetUniformLocation(program, "uEffectStrength");
+    prog.uWindowBlurEnabled = glGetUniformLocation(program, "uWindowBlurEnabled");
+    prog.uHasBackdrop = glGetUniformLocation(program, "uHasBackdrop");
     prog.uBoxSize = glGetUniformLocation(program, "uBoxSize");
     prog.uBorderWidth = glGetUniformLocation(program, "uBorderWidth");
     prog.uBorderColor = glGetUniformLocation(program, "uBorderColor");
     prog.uTex = glGetUniformLocation(program, "uTex");
+    prog.uBlurTex = glGetUniformLocation(program, "uBlurTex");
+    prog.uSceneTex = glGetUniformLocation(program, "uSceneTex");
     return true;
 }
 
-bool ShaderRenderer::compileAllPrograms() {
-    const std::string vert = loadShaderSource("quad.vert", kFallbackQuadVert);
-    const std::string surfFrag = loadShaderSource("surface.frag", kFallbackSurfaceFrag);
-    const std::string borderFrag = loadShaderSource("border.frag", kFallbackBorderFrag);
-    const std::string blitFrag = loadShaderSource("blit.frag", kFallbackBlitFrag);
+bool ShaderRenderer::compileCorePrograms(const QString& effectName) {
+    const std::string vert = m_shaderLoader.loadBaseShader("quad.vert", kFallbackQuadVert);
+    const std::string surfFrag = m_shaderLoader.buildSurfaceFragSource(effectName, kFallbackSurfaceFrag);
+    const std::string borderFrag = m_shaderLoader.loadBaseShader("border.frag", kFallbackBorderFrag);
+    const std::string blitFrag = m_shaderLoader.loadBaseShader("blit.frag", kFallbackBlitFrag);
 
     if (!linkProgram(m_surface2d, vert, surfFrag)) return false;
-    if (m_hasExternalOes) {
-        if (!linkProgram(m_surfaceOes, vert, std::string("#define USE_EXTERNAL_OES\n") + surfFrag)) {
-            wlr_log(WLR_INFO, "Failed to compile external OES shader; OES textures disabled");
-            m_hasExternalOes = false;
-        }
+    if (m_hasExternalOes && !linkProgram(m_surfaceOes, vert, std::string("#define USE_EXTERNAL_OES\n") + surfFrag)) {
+        m_hasExternalOes = false;
     }
     if (!linkProgram(m_border, vert, borderFrag)) return false;
     if (!linkProgram(m_blit, vert, blitFrag)) return false;
@@ -393,9 +426,7 @@ void ShaderRenderer::destroyProgram(GlProgram& p) {
 
 bool ShaderRenderer::ensureOutputFbo(OutputFbo& target, int width, int height) {
     if (width <= 0 || height <= 0) return false;
-    if (target.fbo && target.tex && target.width == width && target.height == height) {
-        return true;
-    }
+    if (target.fbo && target.tex && target.width == width && target.height == height) return true;
     destroyOutputFbo(target);
 
     glGenTextures(1, &target.tex);
@@ -412,9 +443,7 @@ bool ShaderRenderer::ensureOutputFbo(OutputFbo& target, int width, int height) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.tex, 0);
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        wlr_log(WLR_ERROR, "Offscreen FBO incomplete: 0x%x", status);
         destroyOutputFbo(target);
         return false;
     }
@@ -424,16 +453,9 @@ bool ShaderRenderer::ensureOutputFbo(OutputFbo& target, int width, int height) {
 }
 
 void ShaderRenderer::destroyOutputFbo(OutputFbo& target) {
-    if (target.fbo) {
-        glDeleteFramebuffers(1, &target.fbo);
-        target.fbo = 0;
-    }
-    if (target.tex) {
-        glDeleteTextures(1, &target.tex);
-        target.tex = 0;
-    }
-    target.width = 0;
-    target.height = 0;
+    if (target.fbo) glDeleteFramebuffers(1, &target.fbo);
+    if (target.tex) glDeleteTextures(1, &target.tex);
+    target = {};
 }
 
 void ShaderRenderer::drawSceneBuffer(
@@ -447,6 +469,11 @@ void ShaderRenderer::drawSceneBuffer(
     float clipH,
     float radiusPx,
     float opacity,
+    bool hasBackdrop,
+    GLuint blurTex,
+    GLuint sceneTex,
+    float timeSec,
+    const ConfigData& config,
     float viewW,
     float viewH) {
     if (!sceneBuf || !out) return;
@@ -488,19 +515,43 @@ void ShaderRenderer::drawSceneBuffer(
     glUniform1f(prog.uRadius, radiusPx);
     glUniform1f(prog.uOpacity, std::clamp(opacity * sceneBuf->opacity, 0.0f, 1.0f));
     glUniform1f(prog.uForceOpaque, attribs.has_alpha ? 0.0f : 1.0f);
+    if (prog.uTime >= 0) glUniform1f(prog.uTime, timeSec);
+    if (prog.uEffectStrength >= 0) glUniform1f(prog.uEffectStrength, static_cast<float>(config.liquidGlassStrength));
+    if (prog.uWindowBlurEnabled >= 0) {
+        glUniform1f(prog.uWindowBlurEnabled, (hasBackdrop && config.windowBlurEnabled && blurTex != 0) ? 1.0f : 0.0f);
+    }
+    if (prog.uHasBackdrop >= 0) {
+        glUniform1f(prog.uHasBackdrop, (hasBackdrop && sceneTex != 0) ? 1.0f : 0.0f);
+    }
 
+    const GLint filter = (sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(attribs.target, attribs.tex);
-    glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER,
-                    sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
-    glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER,
-                    sceneBuf->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, filter);
     glUniform1i(prog.uTex, 0);
+
+    if (prog.uBlurTex >= 0) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, blurTex ? blurTex : sceneTex);
+        glUniform1i(prog.uBlurTex, 1);
+    }
+    if (prog.uSceneTex >= 0) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, sceneTex ? sceneTex : blurTex);
+        glUniform1i(prog.uSceneTex, 2);
+    }
 
     glEnableVertexAttribArray(static_cast<GLuint>(prog.aPos));
     glVertexAttribPointer(static_cast<GLuint>(prog.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(static_cast<GLuint>(prog.aPos));
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
     glBindTexture(attribs.target, 0);
 }
 
@@ -512,6 +563,7 @@ void ShaderRenderer::drawTreeBuffers(
     float viewW,
     float viewH) {
     if (!tree) return;
+    static const ConfigData kDefaultCfg{};
     struct TreeCtx {
         ShaderRenderer* self;
         float sx, sy;
@@ -526,7 +578,7 @@ void ShaderRenderer::drawTreeBuffers(
             c->self->drawSceneBuffer(
                 sb, c->sx, c->sy, c->out,
                 0.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 1.0f, c->vw, c->vh);
+                0.0f, 1.0f, false, 0, 0, 0.0f, kDefaultCfg, c->vw, c->vh);
         },
         &ctx);
 }
@@ -569,9 +621,7 @@ bool ShaderRenderer::renderOutput(
     const WorkspaceManager& workspaces,
     const ConfigData& config,
     const ThemePalette& palette) {
-    if (!m_ready || !out || !out->wl || out->fullBox.width <= 0 || out->fullBox.height <= 0) {
-        return false;
-    }
+    if (!m_ready || !out || !out->wl || out->fullBox.width <= 0 || out->fullBox.height <= 0) return false;
 
     wlr_output_state outState{};
     wlr_output_state_init(&outState);
@@ -593,6 +643,10 @@ bool ShaderRenderer::renderOutput(
     const float scaleY = viewH / static_cast<float>(out->fullBox.height);
     const float scaleAvg = 0.5f * (scaleX + scaleY);
 
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const float timeSec = static_cast<float>((ts.tv_sec % 3600) + ts.tv_nsec * 1e-9);
+
     {
         EglContextGuard guard(m_eglDisplay, m_eglContext);
         if (!guard.ok()) {
@@ -602,20 +656,15 @@ bool ShaderRenderer::renderOutput(
         }
 
         OutputFbo& sceneTarget = m_outputFbos[out->wl];
-        if (!ensureOutputFbo(sceneTarget, bufW, bufH)) {
-            wlr_buffer_unlock(outBuf);
-            wlr_output_state_finish(&outState);
-            return false;
-        }
-
-        const GLuint outFbo = wlr_gles2_renderer_get_buffer_fbo(m_renderer, outBuf);
+        const GLuint outFbo = ensureOutputFbo(sceneTarget, bufW, bufH)
+                                  ? wlr_gles2_renderer_get_buffer_fbo(m_renderer, outBuf)
+                                  : 0;
         if (!outFbo) {
             wlr_buffer_unlock(outBuf);
             wlr_output_state_finish(&outState);
             return false;
         }
 
-        // Render scene passes into offscreen FBO (sceneTarget.fbo -> sceneTarget.tex)
         glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget.fbo);
         glViewport(0, 0, bufW, bufH);
         glDisable(GL_SCISSOR_TEST);
@@ -630,14 +679,33 @@ bool ShaderRenderer::renderOutput(
             static_cast<float>(palette.background.blueF()),
             1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-
         glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
 
-        // 1. Background & Bottom LayerShell layers
+        // 1. Wallpaper & bottom layer-shell surfaces
         drawTreeBuffers(bgLayer, scaleX, scaleY, out, viewW, viewH);
         drawTreeBuffers(bottomLayer, scaleX, scaleY, out, viewW, viewH);
 
-        // 2. Windows on active workspace in stacking order: tiled -> floating -> fullscreen
+        // Collect visible windows in stacking order
+        std::vector<const ToplevelView*> ordered;
+        if (windowLayer) {
+            wlr_scene_node* child = nullptr;
+            wl_list_for_each(child, &windowLayer->children, link) {
+                auto* v = static_cast<const ToplevelView*>(child->data);
+                if (v && v->mapped && v->output == out->wl && v->workspace == out->activeWorkspace) {
+                    ordered.push_back(v);
+                }
+            }
+        }
+
+        // 2. Build backdrop snapshot + Dual Kawase blur pyramid for translucent/effect windows
+        const float blurOffset = 0.5f + (std::clamp(config.blurStrength, 0, 64) / 64.0f) * 1.25f;
+        const bool wantBackdrop = !ordered.empty() && m_blur.isReady() &&
+                                  (config.windowBlurEnabled || m_activeEffect != QStringLiteral("none"));
+        if (wantBackdrop) {
+            m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
+                         config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+        }
+
         const float activeCol[4] = {
             static_cast<float>(palette.borderActive.redF()),
             static_cast<float>(palette.borderActive.greenF()),
@@ -651,7 +719,9 @@ bool ShaderRenderer::renderOutput(
             1.0f,
         };
 
-        auto renderWindowPass = [&](const ToplevelView* v, bool popupsOnly) {
+        std::vector<DrawnRect> drawnBoxes;
+        for (const ToplevelView* v : ordered) {
+            if (!v->surfaceTree) continue;
             const wm::Rect r = workspaces.viewRect(v, out);
             const wlr_box geo = v->xdgToplevel->base->geometry;
             const int cw = (geo.width > 0) ? geo.width : r.width;
@@ -669,77 +739,73 @@ bool ShaderRenderer::renderOutput(
             if (!v->fullscreen && isTerminalView(v, config.terminal)) {
                 opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
             }
-            if (v->fullscreen) {
-                opacity = 1.0f;
+            if (v->fullscreen) opacity = 1.0f;
+
+            // Refresh blur pyramid if this window overlaps previously drawn windows (floating over tiled).
+            if (wantBackdrop && !v->fullscreen) {
+                const bool overlapsLower = std::any_of(drawnBoxes.begin(), drawnBoxes.end(), [&](const DrawnRect& p) {
+                    return clipX < p.x + p.w && clipX + clipW > p.x &&
+                           clipY < p.y + p.h && clipY + clipH > p.y;
+                });
+                if (overlapsLower) {
+                    m_blur.build(out->wl, sceneTarget.tex, m_quadVbo, bufW, bufH,
+                                 config.windowBlurEnabled, config.windowBlurPasses, blurOffset, sceneTarget.fbo);
+                }
             }
 
-            if (!popupsOnly && v->surfaceTree) {
-                WindowBufferVisitCtx visit{
-                    this, scaleX, scaleY, out,
-                    clipX, clipY, clipW, clipH,
-                    radiusPx, opacity, viewW, viewH, false};
-                wlr_scene_node_for_each_buffer(
-                    &v->surfaceTree->node,
-                    [](wlr_scene_buffer* sb, int, int, void* data) {
-                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
-                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                        if (!ss || isPopupSurfaceNode(ss)) return;
-                        ctx->renderer->drawSceneBuffer(
-                            sb, ctx->scaleX, ctx->scaleY, ctx->out,
-                            ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
-                            ctx->radiusPx, ctx->opacity, ctx->viewW, ctx->viewH);
-                    },
-                    &visit);
+            const GLuint blurTex = wantBackdrop ? m_blur.blurredTexture(out->wl) : 0;
+            const GLuint sceneTex = wantBackdrop ? m_blur.snapshotTexture(out->wl) : 0;
 
-                const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
-                drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
-                           isFocused ? activeCol : inactiveCol, viewW, viewH);
-            } else if (popupsOnly && v->surfaceTree) {
-                WindowBufferVisitCtx visit{
-                    this, scaleX, scaleY, out,
-                    0.0f, 0.0f, 0.0f, 0.0f,
-                    0.0f, 1.0f, viewW, viewH, true};
-                wlr_scene_node_for_each_buffer(
-                    &v->surfaceTree->node,
-                    [](wlr_scene_buffer* sb, int, int, void* data) {
-                        auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
-                        wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                        if (!ss || !isPopupSurfaceNode(ss)) return;
-                        ctx->renderer->drawSceneBuffer(
-                            sb, ctx->scaleX, ctx->scaleY, ctx->out,
-                            0.0f, 0.0f, 0.0f, 0.0f,
-                            0.0f, 1.0f, ctx->viewW, ctx->viewH);
-                    },
-                    &visit);
-            }
-        };
+            WindowBufferVisitCtx visit{
+                this, scaleX, scaleY, out, clipX, clipY, clipW, clipH,
+                radiusPx, opacity, wantBackdrop && !v->fullscreen,
+                blurTex, sceneTex, timeSec, &config, viewW, viewH};
+            wlr_scene_node_for_each_buffer(
+                &v->surfaceTree->node,
+                [](wlr_scene_buffer* sb, int, int, void* data) {
+                    auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                    wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                    if (!ss || isPopupSurfaceNode(ss)) return;
+                    ctx->renderer->drawSceneBuffer(
+                        sb, ctx->scaleX, ctx->scaleY, ctx->out,
+                        ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
+                        ctx->radiusPx, ctx->opacity, ctx->hasBackdrop,
+                        ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
+                        ctx->viewW, ctx->viewH);
+                },
+                &visit);
 
-        std::vector<const ToplevelView*> ordered;
-        if (windowLayer) {
-            wlr_scene_node* child = nullptr;
-            wl_list_for_each(child, &windowLayer->children, link) {
-                auto* v = static_cast<const ToplevelView*>(child->data);
-                if (!v || !v->mapped || v->output != out->wl || v->workspace != out->activeWorkspace) continue;
-                ordered.push_back(v);
-            }
-        } else {
-            for (const auto& w : workspaces.windows()) {
-                if (!w->mapped || w->output != out->wl || w->workspace != out->activeWorkspace) continue;
-                ordered.push_back(w.get());
-            }
+            const float bw = v->fullscreen ? 0.0f : std::max(0, config.borderWidth) * scaleAvg;
+            drawBorder(clipX, clipY, clipW, clipH, bw, radiusPx,
+                       isFocused ? activeCol : inactiveCol, viewW, viewH);
+            drawnBoxes.push_back(DrawnRect{clipX, clipY, clipW, clipH});
         }
+
+        // 3. Unclipped XDG popups above windows
         for (const ToplevelView* v : ordered) {
-            renderWindowPass(v, false);
-        }
-        for (const ToplevelView* v : ordered) {
-            renderWindowPass(v, true);
+            if (!v->surfaceTree) continue;
+            WindowBufferVisitCtx visit{
+                this, scaleX, scaleY, out, 0.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
+            wlr_scene_node_for_each_buffer(
+                &v->surfaceTree->node,
+                [](wlr_scene_buffer* sb, int, int, void* data) {
+                    auto* ctx = static_cast<WindowBufferVisitCtx*>(data);
+                    wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                    if (!ss || !isPopupSurfaceNode(ss)) return;
+                    ctx->renderer->drawSceneBuffer(
+                        sb, ctx->scaleX, ctx->scaleY, ctx->out,
+                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
+                        0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
+                },
+                &visit);
         }
 
-        // 3. Top & Overlay LayerShell layers (bar, launcher, notifications, lockscreen)
+        // 4. Top & Overlay LayerShell layers
         drawTreeBuffers(topLayer, scaleX, scaleY, out, viewW, viewH);
         drawTreeBuffers(overlayLayer, scaleX, scaleY, out, viewW, viewH);
 
-        // 4. Composite offscreen FBO texture -> output buffer FBO
+        // 5. Blit offscreen FBO texture -> output swapchain buffer FBO
         glBindFramebuffer(GL_FRAMEBUFFER, outFbo);
         glViewport(0, 0, bufW, bufH);
         glDisable(GL_BLEND);
@@ -766,7 +832,6 @@ bool ShaderRenderer::renderOutput(
         glFlush();
     }
 
-    // Software cursors overlay if needed (e.g. screencopy or nested backend fallback)
     if (wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, outBuf, nullptr)) {
         wlr_output_add_software_cursors_to_render_pass(out->wl, pass, nullptr);
         wlr_render_pass_submit(pass);

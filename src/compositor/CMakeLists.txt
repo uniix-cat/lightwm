@@ -24,6 +24,10 @@ add_executable(lightwm-compositor
     WorkspaceManager.cpp
     InputController.hpp
     InputController.cpp
+    BlurPipeline.hpp
+    BlurPipeline.cpp
+    ShaderWatcher.hpp
+    ShaderWatcher.cpp
     ShaderRenderer.hpp
     ShaderRenderer.cpp
     Server.hpp

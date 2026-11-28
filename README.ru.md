@@ -8,12 +8,12 @@ Wayland-окружение рабочего стола "из коробки" н�
 
 ## Как там переезд на свой композитор
 
-Обычный вход в систему пока запускает `river` + `lightwm-wm`, но `lightwm-compositor` уже работает сам по себе (и вложенно в окне через `WLR_BACKENDS=wayland`). Из 5 этапов сейчас готовы 3:
+Обычный вход в систему пока запускает `river` + `lightwm-wm`, но `lightwm-compositor` уже работает сам по себе (и вложенно в окне через `WLR_BACKENDS=wayland`). Из 5 этапов сейчас готовы 4:
 
 1. **Этап 1 (Готово)**: базовый каркас на `wlroots 0.20` (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB-раскладки, перетаскивание и ресайз через `Super + ЛКМ/ПКМ`).
 2. **Этап 2 (Готово)**: Dwindle BSP тайлинг (`LayoutEngine`), воркспейсы `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1` и тот же Unix IPC сокет для `lightwm-shell` и `lightwm-settings`.
 3. **Этап 3 (Готово)**: свой рендер на GLES2 через offscreen FBO (`ShaderRenderer`) вместо стандартного `wlr_scene`, нормальные сглаженные SDF-скругления окон и рамок без черных дыр по углам плюс настройка прозрачности для активного окна, неактивных окон и терминалов.
-4. **Этап 4 (Дальше)**: многопроходный Kawase blur под прозрачными окнами и свои `.frag` шейдеры с hot-reload (чтобы можно было крутить всякое "жидкое стекло" и прочие эффекты).
+4. **Этап 4 (Готово)**: многопроходный Dual Kawase blur под прозрачными окнами и терминалами (`BlurPipeline`), встроенный эффект `liquid_glass` (рефракция краев по SDF + блик) и `frosted` а еще авто-перезагрузка своих `.frag` шейдеров через `inotify` из `~/.config/lightwm/shaders/`.
 5. **Этап 5 (В планах)**: `ext-session-lock-v1`, XWayland, жесты тачпада и полный перевод `lightwm-session` с River на `lightwm-compositor`.
 
 ## Что уже есть
@@ -21,7 +21,7 @@ Wayland-окружение рабочего стола "из коробки" н�
 - **Оконный менеджер и тайлинг**:
   - Dwindle BSP тайлинг как в Hyprland, floating-режим (`Super+V`), fullscreen (`Super+F`), фокус по сторонам (`Super+H/J/K/L`), таскание/ресайз мышью (`Super + ЛКМ/ПКМ`), воркспейсы `1..9`.
   - Скругление углов (`cornerRadius`): на текущей сессии под River через накладки `CornerDecorations` с подстановкой обоев, а в новом `lightwm-compositor` честно и красиво через GLES2 SDF-шейдеры.
-  - Прозрачность окон в `lightwm-compositor`: отдельные ползунки для активного окна, неактивных окон и терминалов (`kitty`, `foot`, `alacritty` и так далее).
+  - Прозрачность окон и шейдеры в `lightwm-compositor`: отдельные ползунки для активного окна, неактивных окон и терминалов (`kitty`, `foot`, `alacritty` и так далее) плюс Dual Kawase блюр за окнами и кастомные `.frag` эффекты с hot-reload (`liquid_glass`, `frosted` или свои файлы в `~/.config/lightwm/shaders/`).
 - **Шелл (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:
   - Верхняя панель: воркспейсы, заголовок активного окна, текущая раскладка, SNI-трей, Wi-Fi (NetworkManager), Bluetooth (BlueZ), звук (PipeWire/Pulse), яркость, батарея и часы.
   - Матовое стекло (Gaussian Blur) на панелях и оверлеях (`ThemeSurface` через `zwlr_screencopy_manager_v1` + Qt `MultiEffect`).

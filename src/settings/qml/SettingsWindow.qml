@@ -199,6 +199,67 @@ ApplicationWindow {
                         }
 
                         Text {
+                            text: "Compositor Blur & Window Shaders"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 15
+                            font.bold: true
+                            color: Theme.textPrimary
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+                        }
+
+                        CheckBox {
+                            text: "Enable Behind-Window Kawase Blur"
+                            checked: Settings.windowBlurEnabled
+                            onToggled: Settings.windowBlurEnabled = checked
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            enabled: Settings.windowBlurEnabled
+                            Text { text: "Kawase Passes: " + Settings.windowBlurPasses; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 1; to: 5; stepSize: 1; value: Settings.windowBlurPasses
+                                onMoved: Settings.windowBlurPasses = Math.round(value)
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            Text { text: "Window Shader:"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            ComboBox {
+                                Layout.preferredWidth: 200
+                                model: Settings.availableShaders
+                                currentIndex: Math.max(0, model.indexOf(Settings.customShaderName))
+                                onActivated: Settings.customShaderName = currentText
+                            }
+                            Button {
+                                text: "Refresh"
+                                onClicked: Settings.refreshShaders()
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 12
+                            enabled: Settings.customShaderName !== "none"
+                            Text { text: "Effect Strength: " + Math.round(Settings.liquidGlassStrength * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
+                            Slider {
+                                from: 0.0; to: 1.5; stepSize: 0.05; value: Settings.liquidGlassStrength
+                                onMoved: Settings.liquidGlassStrength = Math.round(value * 20) / 20
+                            }
+                        }
+
+                        Text {
+                            text: "Custom .frag shaders folder: " + Settings.userShadersDir + " (auto hot-reload)"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            color: Theme.textSecondary
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
                             text: "Frosted Glass (Gaussian Blur)"
                             font.family: Theme.fontFamily
                             font.pixelSize: 15

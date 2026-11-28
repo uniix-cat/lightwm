@@ -68,6 +68,10 @@ ConfigData ConfigStore::load() {
     cfg.activeWindowOpacity = qBound(0.20, root.value(QStringLiteral("activeWindowOpacity")).toDouble(cfg.activeWindowOpacity), 1.0);
     cfg.inactiveWindowOpacity = qBound(0.20, root.value(QStringLiteral("inactiveWindowOpacity")).toDouble(cfg.inactiveWindowOpacity), 1.0);
     cfg.terminalOpacity = qBound(0.20, root.value(QStringLiteral("terminalOpacity")).toDouble(cfg.terminalOpacity), 1.0);
+    cfg.windowBlurEnabled = root.value(QStringLiteral("windowBlurEnabled")).toBool(cfg.windowBlurEnabled);
+    cfg.windowBlurPasses = qBound(1, root.value(QStringLiteral("windowBlurPasses")).toInt(cfg.windowBlurPasses), 5);
+    cfg.customShaderName = root.value(QStringLiteral("customShaderName")).toString(cfg.customShaderName).trimmed();
+    cfg.liquidGlassStrength = qBound(0.0, root.value(QStringLiteral("liquidGlassStrength")).toDouble(cfg.liquidGlassStrength), 1.5);
 
     cfg.workspaceCount = qBound(1, root.value(QStringLiteral("workspaceCount")).toInt(cfg.workspaceCount), 12);
     cfg.dwindleSplitRatio = qBound(0.2, root.value(QStringLiteral("dwindleSplitRatio")).toDouble(cfg.dwindleSplitRatio), 0.8);
@@ -145,6 +149,10 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("activeWindowOpacity"), cfg.activeWindowOpacity);
     root.insert(QStringLiteral("inactiveWindowOpacity"), cfg.inactiveWindowOpacity);
     root.insert(QStringLiteral("terminalOpacity"), cfg.terminalOpacity);
+    root.insert(QStringLiteral("windowBlurEnabled"), cfg.windowBlurEnabled);
+    root.insert(QStringLiteral("windowBlurPasses"), cfg.windowBlurPasses);
+    root.insert(QStringLiteral("customShaderName"), cfg.customShaderName);
+    root.insert(QStringLiteral("liquidGlassStrength"), cfg.liquidGlassStrength);
 
     root.insert(QStringLiteral("workspaceCount"), cfg.workspaceCount);
     root.insert(QStringLiteral("dwindleSplitRatio"), cfg.dwindleSplitRatio);

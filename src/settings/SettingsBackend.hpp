@@ -33,6 +33,12 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(double activeWindowOpacity READ activeWindowOpacity WRITE setActiveWindowOpacity NOTIFY changed)
     Q_PROPERTY(double inactiveWindowOpacity READ inactiveWindowOpacity WRITE setInactiveWindowOpacity NOTIFY changed)
     Q_PROPERTY(double terminalOpacity READ terminalOpacity WRITE setTerminalOpacity NOTIFY changed)
+    Q_PROPERTY(bool windowBlurEnabled READ windowBlurEnabled WRITE setWindowBlurEnabled NOTIFY changed)
+    Q_PROPERTY(int windowBlurPasses READ windowBlurPasses WRITE setWindowBlurPasses NOTIFY changed)
+    Q_PROPERTY(QString customShaderName READ customShaderName WRITE setCustomShaderName NOTIFY changed)
+    Q_PROPERTY(double liquidGlassStrength READ liquidGlassStrength WRITE setLiquidGlassStrength NOTIFY changed)
+    Q_PROPERTY(QStringList availableShaders READ availableShaders NOTIFY toolkitListsChanged)
+    Q_PROPERTY(QString userShadersDir READ userShadersDir CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QString colorScheme READ colorScheme WRITE setColorScheme NOTIFY changed)
     Q_PROPERTY(QString gtkTheme READ gtkTheme WRITE setGtkTheme NOTIFY changed)
@@ -112,6 +118,22 @@ public:
 
     double terminalOpacity() const { return m_cfg.terminalOpacity; }
     void setTerminalOpacity(double v) { m_cfg.terminalOpacity = qBound(0.20, v, 1.0); applyAndSave(); }
+
+    bool windowBlurEnabled() const { return m_cfg.windowBlurEnabled; }
+    void setWindowBlurEnabled(bool v) { m_cfg.windowBlurEnabled = v; applyAndSave(); }
+
+    int windowBlurPasses() const { return m_cfg.windowBlurPasses; }
+    void setWindowBlurPasses(int v) { m_cfg.windowBlurPasses = qBound(1, v, 5); applyAndSave(); }
+
+    QString customShaderName() const { return m_cfg.customShaderName; }
+    void setCustomShaderName(const QString& v) { m_cfg.customShaderName = v.trimmed(); applyAndSave(); }
+
+    double liquidGlassStrength() const { return m_cfg.liquidGlassStrength; }
+    void setLiquidGlassStrength(double v) { m_cfg.liquidGlassStrength = qBound(0.0, v, 1.5); applyAndSave(); }
+
+    QStringList availableShaders() const;
+    QString userShadersDir() const;
+    Q_INVOKABLE void refreshShaders() { emit toolkitListsChanged(); }
 
     QVariantList shortcuts() const;
     Q_INVOKABLE void updateShortcut(int index, const QString& mods, const QString& key);

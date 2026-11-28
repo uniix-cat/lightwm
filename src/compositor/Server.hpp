@@ -4,6 +4,7 @@
 #include "compositor/LayerShell.hpp"
 #include "compositor/OutputPipeline.hpp"
 #include "compositor/ShaderRenderer.hpp"
+#include "compositor/ShaderWatcher.hpp"
 #include "compositor/WlrCompat.hpp"
 #include "compositor/WorkspaceManager.hpp"
 #include "core/Config.hpp"
@@ -84,6 +85,7 @@ private:
     WorkspaceManager m_workspaces;
     InputController m_input;
     ShaderRenderer m_shaderRenderer;
+    ShaderWatcher m_shaderWatcher;
     std::unique_ptr<wm::IpcServer> m_ipc;
     std::unordered_map<int, wl_event_source*> m_ipcEventSources;
 
@@ -92,6 +94,7 @@ private:
     WlrListener m_newDecorationListener;
     wl_event_source* m_sigintSource = nullptr;
     wl_event_source* m_sigtermSource = nullptr;
+    wl_event_source* m_shaderWatchSource = nullptr;
 
     std::string m_socketName;
     std::string m_startupCmd;

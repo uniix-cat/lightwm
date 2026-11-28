@@ -1,32 +1,35 @@
 #pragma once
 
+#include "compositor/BlurPipeline.hpp"
+#include "compositor/ShaderWatcher.hpp"
 #include "compositor/WlrCompat.hpp"
 #include "core/Config.hpp"
 #include "core/Theme.hpp"
 
-#include <GLES2/gl2.h>
 #include <EGL/egl.h>
-#include <memory>
-#include <string>
+#include <GLES2/gl2.h>
+#include <QString>
 #include <unordered_map>
 
 namespace lightwm::comp {
 
 struct CompositorOutput;
-class LayerShellController;
 class WorkspaceManager;
 
 // Custom GLES2 offscreen-FBO renderer replacing wlr_scene_output_commit.
-// Renders layers, SDF rounded windows, active/inactive/terminal opacity, and SDF rounded borders.
+// Orchestrates SDF rounded corners/borders, window opacity, Dual Kawase blur,
+// and hot-reloaded custom .frag effects (liquid glass / frosted / user presets).
 class ShaderRenderer {
 public:
     ShaderRenderer() = default;
     ~ShaderRenderer();
 
-    bool init(wlr_renderer* renderer);
+    bool init(wlr_renderer* renderer, const QString& activeEffectName);
     void shutdown();
     bool isAvailable() const { return m_ready; }
 
+    // Recompiles surface shaders with activeEffectName (keeps working shader on GLSL errors).
+    bool reloadShaders(const QString& activeEffectName);
     void releaseOutput(wlr_output* output);
 
     bool renderOutput(
@@ -52,10 +55,16 @@ private:
         GLint uRadius = -1;
         GLint uOpacity = -1;
         GLint uForceOpaque = -1;
+        GLint uTime = -1;
+        GLint uEffectStrength = -1;
+        GLint uWindowBlurEnabled = -1;
+        GLint uHasBackdrop = -1;
         GLint uBoxSize = -1;
         GLint uBorderWidth = -1;
         GLint uBorderColor = -1;
         GLint uTex = -1;
+        GLint uBlurTex = -1;
+        GLint uSceneTex = -1;
     };
 
     struct OutputFbo {
@@ -65,7 +74,7 @@ private:
         int height = 0;
     };
 
-    bool compileAllPrograms();
+    bool compileCorePrograms(const QString& effectName);
     void destroyProgram(GlProgram& p);
     bool ensureOutputFbo(OutputFbo& target, int width, int height);
     void destroyOutputFbo(OutputFbo& target);
@@ -81,6 +90,11 @@ private:
         float clipH,
         float radiusPx,
         float opacity,
+        bool hasBackdrop,
+        GLuint blurTex,
+        GLuint sceneTex,
+        float timeSec,
+        const ConfigData& config,
         float viewW,
         float viewH);
 
@@ -103,7 +117,6 @@ private:
         float viewW,
         float viewH);
 
-    std::string loadShaderSource(const char* filename, const char* fallback) const;
     static GLuint compileShader(GLenum type, const std::string& source);
     bool linkProgram(GlProgram& prog, const std::string& vertSrc, const std::string& fragSrc);
 
@@ -115,6 +128,10 @@ private:
     bool m_ready = false;
     bool m_hasExternalOes = false;
     GLuint m_quadVbo = 0;
+
+    QString m_activeEffect = QStringLiteral("liquid_glass");
+    ShaderWatcher m_shaderLoader;
+    BlurPipeline m_blur;
 
     GlProgram m_surface2d;
     GlProgram m_surfaceOes;

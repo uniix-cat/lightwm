@@ -8,12 +8,12 @@ Originally the whole thing was glued onto **River (0.5+)** so nobody had to writ
 
 ## Compositor Migration Status
 
-Regular login session still runs `river` + `lightwm-wm` for now, though `lightwm-compositor` already boots on its own (or nested inside a window with `WLR_BACKENDS=wayland`) and Stage 3 of 5 is done:
+Regular login session still runs `river` + `lightwm-wm` for now, though `lightwm-compositor` already boots on its own (or nested inside a window with `WLR_BACKENDS=wayland`) and Stage 4 of 5 is done:
 
 1. **Stage 1 (Done)**: minimal `wlroots 0.20` skeleton (`Server`, `OutputPipeline`, `InputController`, `xdg_shell`, `xdg_decoration_v1`, XKB layouts, `Super + LMB/RMB` move and resize).
 2. **Stage 2 (Done)**: Dwindle BSP tiling (`LayoutEngine`), workspaces `1..9`, `wlr-layer-shell-v1`, `wlr-output-management-v1`, `wlr-screencopy-v1` and Unix IPC wired straight into `lightwm-shell` and `lightwm-settings`.
 3. **Stage 3 (Done)**: own GLES2 offscreen-FBO renderer (`ShaderRenderer`) replacing stock `wlr_scene`, smooth SDF rounded corners and borders without weird artifacts plus configurable opacity for active windows, inactive windows and terminals.
-4. **Stage 4 (Next)**: multi-pass Kawase blur behind transparent windows + hot-reloaded custom `.frag` shaders (liquid glass refraction stuff etc).
+4. **Stage 4 (Done)**: multi-pass Dual Kawase blur behind transparent windows and terminals (`BlurPipeline`), built-in `liquid_glass` (edge refraction + specular rim highlight) and `frosted` effects plus `inotify` hot-reload for custom `.frag` shaders in `~/.config/lightwm/shaders/`.
 5. **Stage 5 (Planned)**: `ext-session-lock-v1`, XWayland, touchpad gestures and flipping `lightwm-session` off River onto `lightwm-compositor` completely.
 
 ## What Actually Works Here
@@ -21,7 +21,7 @@ Regular login session still runs `river` + `lightwm-wm` for now, though `lightwm
 - **WM & Tiling**:
   - Hyprland-style Dwindle BSP tiling, floating mode (`Super+V`), fullscreen (`Super+F`), directional focus (`Super+H/J/K/L`), mouse move/resize (`Super + LMB/RMB`), workspaces `1..9`.
   - Rounded window corners (`cornerRadius`): hacked onto River via `CornerDecorations` overlays sampling the wallpaper, and done properly in `lightwm-compositor` through GLES2 SDF shaders.
-  - Window opacity in `lightwm-compositor`: separate sliders for active window, inactive windows and terminals (`kitty`, `foot`, `alacritty` and friends).
+  - Window opacity & shaders in `lightwm-compositor`: separate sliders for active window, inactive windows and terminals (`kitty`, `foot`, `alacritty` and friends) plus behind-window Dual Kawase blur and live hot-reloaded `.frag` effects (`liquid_glass`, `frosted` or custom shaders in `~/.config/lightwm/shaders/`).
 - **Shell (`lightwm-shell`, Qt6 Quick + `LayerShellQt`)**:
   - Top bar with workspaces, active window title, keyboard layout, SNI tray, Wi-Fi (NetworkManager), Bluetooth (BlueZ), volume (PipeWire/Pulse), brightness, battery and clock.
   - Frosted glass Gaussian Blur on panels and overlays (`ThemeSurface` via `zwlr_screencopy_manager_v1` + Qt `MultiEffect`).

@@ -7,6 +7,7 @@ uniform vec2 uClipOrigin;
 
 varying vec2 vUv;
 varying vec2 vLocalPos;
+varying vec2 vScreenUv;
 
 void main() {
     vec2 px = uRect.xy + aPos * uRect.zw;
@@ -14,4 +15,5 @@ void main() {
     gl_Position = vec4(ndc, 0.0, 1.0);
     vUv = uSrcUv.xy + aPos * uSrcUv.zw;
     vLocalPos = px - uClipOrigin;
+    vScreenUv = px / uViewport;
 }

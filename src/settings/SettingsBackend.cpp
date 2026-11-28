@@ -2,6 +2,9 @@
 #include "core/IpcProtocol.hpp"
 #include "core/ToolkitTheme.hpp"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -141,6 +144,34 @@ QStringList SettingsBackend::availableTerminals() const {
         }
     }
     return found;
+}
+
+QString SettingsBackend::userShadersDir() const {
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/lightwm/shaders");
+}
+
+QStringList SettingsBackend::availableShaders() const {
+    QStringList list{QStringLiteral("none"), QStringLiteral("liquid_glass"), QStringLiteral("frosted")};
+    const QStringList dirs = {
+        userShadersDir(),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/shaders/effects"),
+        QStringLiteral("/usr/share/lightwm/shaders/effects"),
+    };
+    for (const QString& dirPath : dirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) continue;
+        const QStringList entries = dir.entryList({QStringLiteral("*.frag")}, QDir::Files | QDir::Readable, QDir::Name);
+        for (const QString& file : entries) {
+            const QString base = QFileInfo(file).completeBaseName();
+            if (!base.isEmpty() && !list.contains(base)) {
+                list.append(base);
+            }
+        }
+    }
+    if (!m_cfg.customShaderName.isEmpty() && !list.contains(m_cfg.customShaderName)) {
+        list.append(m_cfg.customShaderName);
+    }
+    return list;
 }
 
 namespace {
