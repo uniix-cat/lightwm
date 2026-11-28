@@ -17,7 +17,7 @@
 
 ## 2. Архитектура и структура репозитория
 
-> **Правило для модулей `src/compositor/`:** строго **1 модуль = 1 ответственность (~150–450 строк на файл)**, никаких монолитов на 2000+ строк. C99-заголовки `wlroots` подключать только через `WlrCompat.hpp`.
+> **Правило для модулей `src/compositor/`:** 1 модуль = 1 ответственность (целевой размер ~150–450 строк на файл; `WorkspaceManager.cpp` и `ShaderRenderer.cpp` уже переросли ~1000 строк после Этапа 5 и анимаций, поэтому новые фичи выносить в отдельные модули). C99-заголовки `wlroots` подключать только через `WlrCompat.hpp`.
 
 Проект разделён на CMake-таргеты и скрипты сессии:
 
@@ -68,6 +68,7 @@
   - **Этап 3**: собственный GLES2 offscreen-FBO рендер (`ShaderRenderer`), SDF-скругления и рамки, прозрачность активных/неактивных окон и терминалов (`activeWindowOpacity` / `inactiveWindowOpacity` / `terminalOpacity`).
   - **Этап 4**: Dual Kawase blur за окнами (`BlurPipeline`), эффекты `liquid_glass` / `frosted` / `none`, hot-reload пользовательских `.frag` шейдеров через `inotify` (`ShaderWatcher`) с откатом при ошибке GLSL, настройки в `SettingsWindow.qml`.
   - **Этап 5 + анимация свайпа**: `SessionLock` (`ext-session-lock-v1`), `XWaylandBridge` (ленивый `wlr_xwayland` + тайлинг/рамки/шейдеры для X11 окон и `override_redirect`), настройки `libinput` в `InputController`, `wlr_pointer_gestures_v1`, 3-пальцевые свайпы и плавная анимация переключения воркспейсов (`WorkspaceManager` + `ShaderRenderer`), перевод `lightwm-session`, `lightwm-init`, `lightwm.spec`, `PKGBUILD` с River на `lightwm-compositor`, удаление `src/wm/` и `river-protocols`.
+- **Анимации открытия и закрытия окон по кривой Безье**: кубический солвер `WorkspaceManager::evaluateAnimCurve` (по умолчанию `"ease-in"` — медленный старт и быстрое ускорение в конце, плюс пресеты `"ease-in-quint"`, `"ease-out"`, `"ease-in-out"`, `"linear"` и строка `"x1,y1,x2,y2"`), GL FBO-кэш снимков `m_windowSnapshots` в `ShaderRenderer` для плавного схлопывания закрытых окон поверх перетайленных соседей и настройки во вкладке `Appearance` (`SettingsWindow.qml`).
 - Frosted-glass Gaussian Blur в `lightwm-shell`, дробное масштабирование мониторов, живые темы Qt/GTK, редактор шорткатов, лаунчер, трей, уведомления, OSD, скриншоты, lockscreen (`ext-session-lock-v1` + PAM), сборка Fedora COPR (`uncat/lightwm`).
 
 ---
@@ -75,7 +76,7 @@
 ## 4. Оставшиеся задачи (DE / Shell / Надёжность)
 
 - **Полноценная мультимониторность**:
-  - `WorkspaceManager::switchWorkspace` и `focusOutputWorkspace` всё ещё ориентируются на `primaryOutput()` при хоткеях/IPC вместо монитора под курсором/фокусом.
+  - `WorkspaceManager::switchWorkspace` и `cycleFocus` всё ещё ориентируются на `primaryOutput()` при хоткеях/IPC вместо монитора под курсором/фокусом.
   - `LauncherOverlay`, `ControlCenterPopover`, `NotificationStack`, `OsdOverlay` привязаны к `Qt.application.screens[0]`, а не к текущему активному монитору.
   - `ScreenshotOverlay.qml` не прибавляет глобальные координаты `screen.x` / `screen.y` для `grim -g` на нескольких экранах.
   - В `Displays` настройках пока есть только scale; нет настройки позиции мониторов (`x, y`), разрешения/частоты (`mode`), поворота (`transform`) и отключения выходов.
