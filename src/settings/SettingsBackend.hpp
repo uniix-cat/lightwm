@@ -41,6 +41,8 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(int windowAnimDurationMs READ windowAnimDurationMs WRITE setWindowAnimDurationMs NOTIFY changed)
     Q_PROPERTY(QString windowAnimCurve READ windowAnimCurve WRITE setWindowAnimCurve NOTIFY changed)
     Q_PROPERTY(QStringList availableAnimCurves READ availableAnimCurves CONSTANT)
+    Q_PROPERTY(bool focusFollowsMouse READ focusFollowsMouse WRITE setFocusFollowsMouse NOTIFY changed)
+    Q_PROPERTY(bool cursorFollowsFocus READ cursorFollowsFocus WRITE setCursorFollowsFocus NOTIFY changed)
     Q_PROPERTY(QStringList availableShaders READ availableShaders NOTIFY toolkitListsChanged)
     Q_PROPERTY(QString userShadersDir READ userShadersDir CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
@@ -79,6 +81,12 @@ public:
 
     int workspaceCount() const { return m_cfg.workspaceCount; }
     void setWorkspaceCount(int v) { m_cfg.workspaceCount = v; applyAndSave(); }
+
+    bool focusFollowsMouse() const { return m_cfg.focusFollowsMouse; }
+    void setFocusFollowsMouse(bool v) { m_cfg.focusFollowsMouse = v; applyAndSave(); }
+
+    bool cursorFollowsFocus() const { return m_cfg.cursorFollowsFocus; }
+    void setCursorFollowsFocus(bool v) { m_cfg.cursorFollowsFocus = v; applyAndSave(); }
 
     QString keyboardLayouts() const { return m_cfg.keyboardLayouts; }
     void setKeyboardLayouts(const QString& v) { m_cfg.keyboardLayouts = v; applyAndSave(); }

@@ -27,7 +27,7 @@
      - `protocols/wlr-screencopy-unstable-v1.xml`
      - `protocols/wlr-layer-shell-unstable-v1.xml` (используется `lightwm-compositor` для `server-header`)
 2. **`src/core/` (`lightwm_core`, static lib)**
-   - `Config.hpp/.cpp` — структура `ConfigData` (включая `activeWindowOpacity`, `inactiveWindowOpacity`, `terminalOpacity`, `windowBlurEnabled`, `windowBlurPasses`, `customShaderName`, `liquidGlassStrength`, `windowAnimationsEnabled`, `windowAnimDurationMs`, `windowAnimCurve`) и `ShortcutEntry`, чтение/сохранение `~/.config/lightwm/config.json`.
+   - `Config.hpp/.cpp` — структура `ConfigData` (включая `activeWindowOpacity`, `inactiveWindowOpacity`, `terminalOpacity`, `windowBlurEnabled`, `windowBlurPasses`, `customShaderName`, `liquidGlassStrength`, `windowAnimationsEnabled`, `windowAnimDurationMs`, `windowAnimCurve`, `focusFollowsMouse`, `cursorFollowsFocus`) и `ShortcutEntry` (включая `cycle_focus` / `cycle_focus_prev` с автоподстановкой отсутствующих встроенных биндов при загрузке), чтение/сохранение `~/.config/lightwm/config.json`.
    - `Theme.hpp/.cpp` — палитры (`pine`, `cream`), `QFileSystemWatcher` за `config.json`, свойства темы/обоев/блюра для QML (`Theme`).
    - `ToolkitTheme.hpp/.cpp` — автопоиск и применение тем GTK3/GTK4 (`settings.ini` + `gsettings`), Qt5/Qt6 (`qt6ct.conf`, `qt5ct.conf`, `kdeglobals`), иконок, курсоров и переменных окружения (`QT_QPA_PLATFORMTHEME`, `QT_STYLE_OVERRIDE`, `XCURSOR_THEME`, `XCURSOR_SIZE`) с пробросом в `dbus-update-activation-environment` и `systemctl --user`.
    - `IpcProtocol.hpp` — путь к Unix-сокету `$XDG_RUNTIME_DIR/lightwm-$WAYLAND_DISPLAY.sock`.
@@ -41,7 +41,7 @@
    - `SessionLock.hpp/.cpp` — нативный `ext-session-lock-v1`, изоляция рендера (при активной блокировке рисуется только `m_lockLayer` поверх фона), перехват фокуса клавиатуры/указателя и реконфигурация мониторов.
    - `XWaylandBridge.hpp/.cpp` — ленивый `wlr_xwayland_create(..., lazy=true)`, проброс `DISPLAY`, маршрутизация обычных X11-окон в `WorkspaceManager` и отрисовка `override_redirect` окон/меню в `m_unmanagedLayer`.
    - `WorkspaceManager.hpp/.cpp` — единая модель окон `ToplevelView` (Wayland + XWayland, tiled / floating / fullscreen), воркспейсы `1..9`, фокус, `Super+LMB/RMB` move/resize, плавные анимации переключения воркспейсов (`easeOutCubic`), интерактивный 1:1 свайп-слайд и анимации открытия/закрытия окон по кривой Безье (`evaluateAnimCurve`, по умолчанию `"ease-in"` — медленный старт и быстрый финиш).
-   - `InputController.hpp/.cpp` — `wlr_seat`, XKB-раскладки и шорткаты из `ConfigData`, `libinput`-настройки (`tapToClick`, `naturalScroll`, `pointerSpeed`), `wlr_pointer_gestures_v1`, 3-пальцевый свайп воркспейсов, блокировка ввода/хоткеев при lockscreen и маршрутизация курсора (`refreshPointerFocus` при смене видимости `topLayer`).
+   - `InputController.hpp/.cpp` — `wlr_seat`, XKB-раскладки и шорткаты из `ConfigData` (включая `ISO_Left_Tab -> Tab` для `Shift+Tab`), `libinput`-настройки (`tapToClick`, `naturalScroll`, `pointerSpeed`), `focusFollowsMouse` и `cursorFollowsFocus` (`warpCursorToFocused`), `wlr_pointer_gestures_v1`, 3-пальцевый свайп воркспейсов, блокировка ввода/хоткеев при lockscreen и маршрутизация курсора (`refreshPointerFocus` при смене видимости `topLayer`).
    - `BlurPipeline.hpp/.cpp` — пирамида FBO для многопроходного Dual Kawase blur (`kawase_down.frag` / `kawase_up.frag`) + full-res снимок `snapshot.tex` для исключения FBO feedback loop.
    - `ShaderWatcher.hpp/.cpp` — поиск системных/пользовательских `.frag` эффектов (`~/.config/lightwm/shaders/`, `/usr/share/lightwm/shaders/effects/`) и `inotify`-наблюдение на `wl_event_loop` для живого hot reload.
    - `ShaderRenderer.hpp/.cpp` + `shaders/*.vert|*.frag` (`quad.vert`, `surface.frag`, `border.frag`, `blit.frag`, `effects/{none,liquid_glass,frosted}.frag`) — собственный GLES2-пайплайн с offscreen FBO (`sceneTarget.tex`), поддержкой `GL_TEXTURE_2D` + `GL_TEXTURE_EXTERNAL_OES`, SDF-скруглениями окон и рамок, прозрачностью активных/неактивных окон и терминалов (`uOpacity`), отдельным каналом затухания анимаций (`uAnimAlpha`), Kawase-блюром за окнами, сдвигом окон при свайпе/анимации воркспейсов, FBO-кэшем снимков (`m_windowSnapshots`) для анимированного закрытия окон и инжекцией `applyWindowEffect(...)` из `.frag` с безопасным откатом при ошибках компиляции GLSL.
@@ -54,7 +54,7 @@
    - `qml/`: `Main.qml`, `bar/` (`BarWindow`, `WorkspacesWidget`, `TrayWidget`, `StatusCluster`), `wallpaper/WallpaperWindow.qml`, `launcher/LauncherOverlay.qml`, `popovers/ControlCenterPopover.qml`, `notifications/` (`NotificationStack`, `OsdOverlay`), `screenshot/ScreenshotOverlay.qml`, `lockscreen/LockscreenOverlay.qml`, `components/ThemeSurface.qml` (матовое стекло на базе `QtQuick.Effects.MultiEffect`).
 5. **`src/settings/` (`lightwm-settings`, executable, чистый Qt6 Quick)**
    - `SettingsBackend.hpp/.cpp` — чтение/сохранение `ConfigData`, отправка `reload_config` по IPC, получение `outputs` и списка доступных шейдеров, управление темами Qt/GTK и редактором шорткатов.
-   - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps`, `Input`, `Displays`, `Shortcuts`.
+   - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps` (включая секцию `Window Focus`: `Focus Follows Mouse` и `Cursor Follows Focus`), `Input`, `Displays`, `Shortcuts` (включая `Focus Window Left/Down/Up/Right` и `Focus Next/Previous Window`).
 6. **`packaging/` и `.copr/`**
    - `lightwm-session` (`exec lightwm-compositor -s "lightwm-init"`), `lightwm-init` (проброс `WAYLAND_DISPLAY` + `DISPLAY` в D-Bus/systemd, polkit-агент, `exec lightwm-shell`), `.desktop`-файлы, udev-правило, `PKGBUILD`, `packaging/lightwm.spec` и `.copr/Makefile` (метод `make_srpm` для COPR).
 
@@ -76,7 +76,7 @@
 ## 4. Оставшиеся задачи (DE / Shell / Надёжность)
 
 - **Полноценная мультимониторность**:
-  - `WorkspaceManager::switchWorkspace` и `cycleFocus` всё ещё ориентируются на `primaryOutput()` при хоткеях/IPC вместо монитора под курсором/фокусом.
+  - `WorkspaceManager::switchWorkspace` всё ещё ориентируется на `primaryOutput()` при хоткеях/IPC вместо монитора под курсором/фокусом.
   - `LauncherOverlay`, `ControlCenterPopover`, `NotificationStack`, `OsdOverlay` привязаны к `Qt.application.screens[0]`, а не к текущему активному монитору.
   - `ScreenshotOverlay.qml` не прибавляет глобальные координаты `screen.x` / `screen.y` для `grim -g` на нескольких экранах.
   - В `Displays` настройках пока есть только scale; нет настройки позиции мониторов (`x, y`), разрешения/частоты (`mode`), поворота (`transform`) и отключения выходов.

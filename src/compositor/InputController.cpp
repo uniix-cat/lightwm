@@ -53,6 +53,7 @@ void InputController::shutdown() {
     m_keyboards.clear();
     m_pointers.clear();
     m_exclusiveSurface = nullptr;
+    m_lastHoveredViewId = 0;
     m_pointerGestures = nullptr;
     m_wsSwipeActive = false;
 
@@ -433,6 +434,14 @@ void InputController::setupPointer(wlr_input_device* dev) {
 
 bool InputController::dispatchAction(const QString& action, const QString& command) {
     auto& ws = m_server->workspaces();
+    auto switchFocusWithWarp = [&](auto&& fn) {
+        ToplevelView* prev = ws.focused();
+        fn();
+        if (ws.focused() && ws.focused() != prev) {
+            warpCursorToFocused();
+        }
+    };
+
     if (action == QStringLiteral("spawn_terminal")) {
         m_server->spawnTerminal();
     } else if (action == QStringLiteral("close_focused")) {
@@ -442,13 +451,17 @@ bool InputController::dispatchAction(const QString& action, const QString& comma
     } else if (action == QStringLiteral("toggle_fullscreen")) {
         ws.toggleFullscreenFocused();
     } else if (action == QStringLiteral("focus_left")) {
-        ws.focusDirection(FocusDirection::Left, m_seat);
+        switchFocusWithWarp([&]() { ws.focusDirection(FocusDirection::Left, m_seat); });
     } else if (action == QStringLiteral("focus_down")) {
-        ws.focusDirection(FocusDirection::Down, m_seat);
+        switchFocusWithWarp([&]() { ws.focusDirection(FocusDirection::Down, m_seat); });
     } else if (action == QStringLiteral("focus_up")) {
-        ws.focusDirection(FocusDirection::Up, m_seat);
+        switchFocusWithWarp([&]() { ws.focusDirection(FocusDirection::Up, m_seat); });
     } else if (action == QStringLiteral("focus_right")) {
-        ws.focusDirection(FocusDirection::Right, m_seat);
+        switchFocusWithWarp([&]() { ws.focusDirection(FocusDirection::Right, m_seat); });
+    } else if (action == QStringLiteral("cycle_focus")) {
+        switchFocusWithWarp([&]() { ws.cycleFocus(m_seat, false); });
+    } else if (action == QStringLiteral("cycle_focus_prev")) {
+        switchFocusWithWarp([&]() { ws.cycleFocus(m_seat, true); });
     } else if (action == QStringLiteral("toggle_launcher")) {
         m_server->emitShellEvent(QStringLiteral("toggle_launcher"));
     } else if (action == QStringLiteral("lock_screen")) {
@@ -474,7 +487,8 @@ bool InputController::dispatchAction(const QString& action, const QString& comma
 }
 
 bool InputController::handleShortcut(uint32_t mods, xkb_keysym_t sym) {
-    const xkb_keysym_t lower = xkb_keysym_to_lower(sym);
+    xkb_keysym_t lower = xkb_keysym_to_lower(sym);
+    if (lower == XKB_KEY_ISO_Left_Tab) lower = XKB_KEY_Tab;
 
     if (mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT) && lower == XKB_KEY_q) {
         m_server->quit();
@@ -491,15 +505,12 @@ bool InputController::handleShortcut(uint32_t mods, xkb_keysym_t sym) {
         m_server->workspaces().moveFocusedToWorkspace(target, m_seat, hasExclusiveFocus());
         return true;
     }
-    if (mods == WLR_MODIFIER_LOGO && lower == XKB_KEY_Tab) {
-        m_server->workspaces().cycleFocus(m_seat);
-        return true;
-    }
 
     for (const ShortcutEntry& sc : m_config.shortcuts) {
         const uint32_t scMods = parseModMask(sc.mods);
-        const xkb_keysym_t scSym = xkb_keysym_to_lower(
+        xkb_keysym_t scSym = xkb_keysym_to_lower(
             xkb_keysym_from_name(sc.key.toUtf8().constData(), XKB_KEYSYM_CASE_INSENSITIVE));
+        if (scSym == XKB_KEY_ISO_Left_Tab) scSym = XKB_KEY_Tab;
         if (scSym != XKB_KEY_NoSymbol && mods == scMods && lower == scSym) {
             if (dispatchAction(sc.action, sc.command)) return true;
         }
@@ -512,7 +523,7 @@ bool InputController::handleShortcut(uint32_t mods, xkb_keysym_t sym) {
     return false;
 }
 
-void InputController::processCursorMotion(uint32_t timeMsec) {
+void InputController::processCursorMotion(uint32_t timeMsec, bool allowFocusFollow) {
     if (m_server->sessionLock().isLocked()) {
         double sx = 0.0, sy = 0.0;
         wlr_surface* lockSurf = m_server->sessionLock().surfaceAt(m_cursor->x, m_cursor->y, &sx, &sy);
@@ -534,12 +545,20 @@ void InputController::processCursorMotion(uint32_t timeMsec) {
 
     double sx = 0.0, sy = 0.0;
     wlr_surface* surf = m_server->layers().surfaceAt(m_cursor->x, m_cursor->y, true, &sx, &sy, nullptr);
+    ToplevelView* hoveredView = nullptr;
     if (!surf) {
-        ws.toplevelAt(m_cursor->x, m_cursor->y, &surf, &sx, &sy);
+        hoveredView = ws.toplevelAt(m_cursor->x, m_cursor->y, &surf, &sx, &sy);
     }
     if (!surf) {
         surf = m_server->layers().surfaceAt(m_cursor->x, m_cursor->y, false, &sx, &sy, nullptr);
     }
+
+    const uint64_t hoveredId = hoveredView ? hoveredView->id : 0;
+    if (allowFocusFollow && m_config.focusFollowsMouse && !hasExclusiveFocus() &&
+        hoveredView && hoveredId != m_lastHoveredViewId && hoveredView != ws.focused()) {
+        ws.focusToplevel(hoveredView, m_seat, false);
+    }
+    m_lastHoveredViewId = hoveredId;
 
     if (!surf) {
         wlr_cursor_set_xcursor(m_cursor, m_xcursorMgr, "default");
@@ -555,7 +574,23 @@ void InputController::refreshPointerFocus() {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
     const uint32_t msec = static_cast<uint32_t>(now.tv_sec * 1000 + now.tv_nsec / 1000000);
-    processCursorMotion(msec);
+    processCursorMotion(msec, false);
+}
+
+void InputController::warpCursorToFocused() {
+    if (!m_config.cursorFollowsFocus || !m_cursor || !m_server || hasExclusiveFocus()) return;
+    ToplevelView* view = m_server->workspaces().focused();
+    if (!view || !view->mapped) return;
+    CompositorOutput* out = m_server->outputs().findByWlr(view->output);
+    if (!out || view->workspace != out->activeWorkspace) return;
+    const Rect r = m_server->workspaces().viewRect(view, out);
+    if (r.width <= 0 || r.height <= 0) return;
+
+    const double cx = r.x + r.width * 0.5;
+    const double cy = r.y + r.height * 0.5;
+    wlr_cursor_warp_closest(m_cursor, nullptr, cx, cy);
+    m_lastHoveredViewId = view->id;
+    refreshPointerFocus();
 }
 
 } // namespace lightwm::comp

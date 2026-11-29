@@ -43,6 +43,8 @@ struct ConfigData {
     // Workspaces & tiling
     int workspaceCount = 9;
     double dwindleSplitRatio = 0.5;
+    bool focusFollowsMouse = false;
+    bool cursorFollowsFocus = false;
 
     // Input & keyboard
     QString keyboardLayouts = QStringLiteral("us,ru");

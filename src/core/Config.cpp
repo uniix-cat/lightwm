@@ -20,6 +20,8 @@ QList<ShortcutEntry> ConfigData::defaultShortcuts() {
         {QStringLiteral("focus_down"), QStringLiteral("Super"), QStringLiteral("j"), {}},
         {QStringLiteral("focus_up"), QStringLiteral("Super"), QStringLiteral("k"), {}},
         {QStringLiteral("focus_right"), QStringLiteral("Super"), QStringLiteral("l"), {}},
+        {QStringLiteral("cycle_focus"), QStringLiteral("Super"), QStringLiteral("Tab"), {}},
+        {QStringLiteral("cycle_focus_prev"), QStringLiteral("Super+Shift"), QStringLiteral("Tab"), {}},
         {QStringLiteral("lock_screen"), QStringLiteral("Super+Shift"), QStringLiteral("l"), {}},
         {QStringLiteral("screenshot"), QString(), QStringLiteral("Print"), {}},
         {QStringLiteral("audio_raise"), QString(), QStringLiteral("XF86AudioRaiseVolume"), {}},
@@ -79,6 +81,8 @@ ConfigData ConfigStore::load() {
 
     cfg.workspaceCount = qBound(1, root.value(QStringLiteral("workspaceCount")).toInt(cfg.workspaceCount), 12);
     cfg.dwindleSplitRatio = qBound(0.2, root.value(QStringLiteral("dwindleSplitRatio")).toDouble(cfg.dwindleSplitRatio), 0.8);
+    cfg.focusFollowsMouse = root.value(QStringLiteral("focusFollowsMouse")).toBool(cfg.focusFollowsMouse);
+    cfg.cursorFollowsFocus = root.value(QStringLiteral("cursorFollowsFocus")).toBool(cfg.cursorFollowsFocus);
 
     cfg.keyboardLayouts = root.value(QStringLiteral("keyboardLayouts")).toString(cfg.keyboardLayouts);
     cfg.keyboardOptions = root.value(QStringLiteral("keyboardOptions")).toString(cfg.keyboardOptions);
@@ -126,6 +130,19 @@ ConfigData ConfigStore::load() {
                 cfg.shortcuts.append(entry);
             }
         }
+        // Backfill newly introduced built-in actions into existing user shortcut lists.
+        for (const ShortcutEntry& def : ConfigData::defaultShortcuts()) {
+            bool found = false;
+            for (const ShortcutEntry& existing : cfg.shortcuts) {
+                if (existing.action == def.action) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                cfg.shortcuts.append(def);
+            }
+        }
     } else {
         cfg.shortcuts = ConfigData::defaultShortcuts();
     }
@@ -163,6 +180,8 @@ bool ConfigStore::save(const ConfigData& cfg) {
 
     root.insert(QStringLiteral("workspaceCount"), cfg.workspaceCount);
     root.insert(QStringLiteral("dwindleSplitRatio"), cfg.dwindleSplitRatio);
+    root.insert(QStringLiteral("focusFollowsMouse"), cfg.focusFollowsMouse);
+    root.insert(QStringLiteral("cursorFollowsFocus"), cfg.cursorFollowsFocus);
 
     root.insert(QStringLiteral("keyboardLayouts"), cfg.keyboardLayouts);
     root.insert(QStringLiteral("keyboardOptions"), cfg.keyboardOptions);

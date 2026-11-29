@@ -186,6 +186,8 @@ QString labelForShortcutAction(const QString& action, const QString& command) {
     if (action == QStringLiteral("focus_down")) return QStringLiteral("Focus Window Down");
     if (action == QStringLiteral("focus_up")) return QStringLiteral("Focus Window Up");
     if (action == QStringLiteral("focus_right")) return QStringLiteral("Focus Window Right");
+    if (action == QStringLiteral("cycle_focus")) return QStringLiteral("Focus Next Window");
+    if (action == QStringLiteral("cycle_focus_prev")) return QStringLiteral("Focus Previous Window");
     if (action == QStringLiteral("lock_screen")) return QStringLiteral("Lock Screen");
     if (action == QStringLiteral("screenshot")) return QStringLiteral("Screenshot");
     if (action == QStringLiteral("audio_raise")) return QStringLiteral("Volume Up");

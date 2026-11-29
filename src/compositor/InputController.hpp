@@ -4,6 +4,7 @@
 #include "core/Config.hpp"
 
 #include <QString>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -60,7 +61,8 @@ private:
 
     bool handleShortcut(uint32_t mods, xkb_keysym_t sym);
     bool dispatchAction(const QString& action, const QString& command);
-    void processCursorMotion(uint32_t timeMsec);
+    void processCursorMotion(uint32_t timeMsec, bool allowFocusFollow = true);
+    void warpCursorToFocused();
 
     Server* m_server = nullptr;
     wlr_seat* m_seat = nullptr;
@@ -70,6 +72,7 @@ private:
     ConfigData m_config;
     QString m_keyboardLayout = QStringLiteral("us");
     wlr_surface* m_exclusiveSurface = nullptr;
+    uint64_t m_lastHoveredViewId = 0;
 
     bool m_wsSwipeActive = false;
     double m_swipeDx = 0.0;

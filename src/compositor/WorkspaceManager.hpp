@@ -147,7 +147,7 @@ public:
     void toggleFullscreenFocused();
     void closeFocused();
     void focusDirection(FocusDirection dir, wlr_seat* seat);
-    void cycleFocus(wlr_seat* seat);
+    void cycleFocus(wlr_seat* seat, bool reverse = false);
 
     // 3-finger touchpad swipe gesture + slide / window open-close animations
     void beginSwipeGesture(double cursorX, double cursorY);

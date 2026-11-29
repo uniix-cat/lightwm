@@ -658,6 +658,44 @@ ApplicationWindow {
                         Text { text: "Workspaces: " + Settings.workspaceCount; color: Theme.textPrimary; Layout.preferredWidth: 160 }
                         Slider { from: 3; to: 12; stepSize: 1; value: Settings.workspaceCount; onMoved: Settings.workspaceCount = Math.round(value) }
                     }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: Theme.borderInactive
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 4
+                    }
+
+                    Text {
+                        text: "Window Focus"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 16
+                        font.bold: true
+                        color: Theme.textPrimary
+                    }
+
+                    CheckBox {
+                        text: "Focus Follows Mouse (switch focus when hovering another window)"
+                        checked: Settings.focusFollowsMouse
+                        onToggled: Settings.focusFollowsMouse = checked
+                    }
+
+                    CheckBox {
+                        text: "Cursor Follows Focus (warp pointer to window on keyboard focus switch)"
+                        checked: Settings.cursorFollowsFocus
+                        onToggled: Settings.cursorFollowsFocus = checked
+                    }
+
+                    Text {
+                        text: "Focus switching hotkeys (directional h/j/k/l and Super+Tab / Super+Shift+Tab cycle) can be customized in the Shortcuts tab."
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
                     Item { Layout.fillHeight: true }
                 }
 

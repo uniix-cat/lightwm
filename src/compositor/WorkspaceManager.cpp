@@ -1197,16 +1197,23 @@ void WorkspaceManager::focusDirection(FocusDirection dir, wlr_seat* seat) {
     if (best) focusToplevel(best, seat);
 }
 
-void WorkspaceManager::cycleFocus(wlr_seat* seat) {
-    CompositorOutput* out = m_outputs->primaryOutput();
-    if (!out || m_windows.size() < 2) return;
+void WorkspaceManager::cycleFocus(wlr_seat* seat, bool reverse) {
+    CompositorOutput* out = m_focused ? m_outputs->findByWlr(m_focused->output) : nullptr;
+    if (!out) out = m_outputs->primaryOutput();
+    if (!out || m_windows.empty()) return;
+
     auto it = std::find_if(m_windows.begin(), m_windows.end(),
                            [this](const auto& p) { return p.get() == m_focused; });
-    for (size_t step = 1; step <= m_windows.size(); ++step) {
-        const size_t base = (it == m_windows.end()) ? 0 : static_cast<size_t>(it - m_windows.begin());
-        const size_t idx = (base + step) % m_windows.size();
+    const size_t n = m_windows.size();
+    const size_t base = (it == m_windows.end()) ? 0 : static_cast<size_t>(it - m_windows.begin());
+
+    for (size_t step = 1; step <= n; ++step) {
+        const size_t idx = reverse
+                               ? (base + n - (step % n)) % n
+                               : (base + step) % n;
         auto& w = m_windows[idx];
-        if (w->mapped && w->output == out->wl && w->workspace == out->activeWorkspace) {
+        if (w->mapped && w->output == out->wl && w->workspace == out->activeWorkspace &&
+            (w.get() != m_focused || it == m_windows.end())) {
             focusToplevel(w.get(), seat);
             return;
         }
