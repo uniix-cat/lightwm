@@ -3,6 +3,7 @@
 
 #include <linux/input-event-codes.h>
 #include <algorithm>
+#include <cstring>
 #include <ctime>
 #include <string>
 
@@ -25,6 +26,24 @@ uint32_t parseModMask(const QString& modsStr) {
         }
     }
     return mask;
+}
+
+bool isTrackpointDevice(libinput_device* ldev) {
+    if (!ldev) return false;
+    if (udev_device* udev = libinput_device_get_udev_device(ldev)) {
+        const char* prop = udev_device_get_property_value(udev, "ID_INPUT_POINTINGSTICK");
+        const bool isStick = prop && std::strcmp(prop, "1") == 0;
+        udev_device_unref(udev);
+        if (isStick) return true;
+    }
+    const char* rawName = libinput_device_get_name(ldev);
+    if (rawName) {
+        const QString name = QString::fromUtf8(rawName).toLower();
+        if (name.contains(QStringLiteral("trackpoint")) || name.contains(QStringLiteral("pointing stick"))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -314,6 +333,34 @@ void InputController::applyLibinputConfig(wlr_input_device* dev) {
     if (!dev || !wlr_input_device_is_libinput(dev)) return;
     libinput_device* ldev = wlr_libinput_get_device_handle(dev);
     if (!ldev) return;
+
+    if (isTrackpointDevice(ldev)) {
+        if (libinput_device_config_scroll_has_natural_scroll(ldev)) {
+            libinput_device_config_scroll_set_natural_scroll_enabled(
+                ldev, m_config.trackpointNaturalScroll ? 1 : 0);
+        }
+        if (libinput_device_config_accel_is_available(ldev)) {
+            libinput_device_config_accel_set_speed(
+                ldev, std::clamp(m_config.trackpointSpeed, -1.0, 1.0));
+            const uint32_t profiles = libinput_device_config_accel_get_profiles(ldev);
+            const auto desired = (m_config.trackpointAccelProfile == QStringLiteral("flat"))
+                ? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+                : LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+            if (profiles & desired) {
+                libinput_device_config_accel_set_profile(ldev, desired);
+            }
+        }
+        const uint32_t scrollMethods = libinput_device_config_scroll_get_methods(ldev);
+        if (scrollMethods & LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN) {
+            if (m_config.trackpointMiddleButtonScroll) {
+                libinput_device_config_scroll_set_method(ldev, LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN);
+                libinput_device_config_scroll_set_button(ldev, BTN_MIDDLE);
+            } else {
+                libinput_device_config_scroll_set_method(ldev, LIBINPUT_CONFIG_SCROLL_NO_SCROLL);
+            }
+        }
+        return;
+    }
 
     if (libinput_device_config_tap_get_finger_count(ldev) > 0) {
         libinput_device_config_tap_set_enabled(

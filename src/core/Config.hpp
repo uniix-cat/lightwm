@@ -28,6 +28,7 @@ struct ConfigData {
     QString fontFamily = QStringLiteral("Sans");
     QString iconFontFamily = QStringLiteral("JetBrainsMono Nerd Font Propo");
     int barHeight = 36;
+    bool barFloating = false;
     QString wallpaperPath;
     QString wallpaperMode = QStringLiteral("fill"); // "fill", "fit", "stretch", "center"
     bool blurEnabled = true;
@@ -56,6 +57,10 @@ struct ConfigData {
     bool tapToClick = true;
     bool naturalScroll = true;
     double pointerSpeed = 0.0; // [-1.0, 1.0]
+    double trackpointSpeed = 0.0; // [-1.0, 1.0]
+    QString trackpointAccelProfile = QStringLiteral("adaptive"); // "adaptive", "flat"
+    bool trackpointNaturalScroll = false;
+    bool trackpointMiddleButtonScroll = true;
 
     // Applications
     QString terminal = QStringLiteral("foot");

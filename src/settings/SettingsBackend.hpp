@@ -27,12 +27,17 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(int gapsOuter READ gapsOuter WRITE setGapsOuter NOTIFY changed)
     Q_PROPERTY(int borderWidth READ borderWidth WRITE setBorderWidth NOTIFY changed)
     Q_PROPERTY(int cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY changed)
+    Q_PROPERTY(bool barFloating READ barFloating WRITE setBarFloating NOTIFY changed)
     Q_PROPERTY(int workspaceCount READ workspaceCount WRITE setWorkspaceCount NOTIFY changed)
     Q_PROPERTY(QString keyboardLayouts READ keyboardLayouts WRITE setKeyboardLayouts NOTIFY changed)
     Q_PROPERTY(QString keyboardOptions READ keyboardOptions WRITE setKeyboardOptions NOTIFY changed)
     Q_PROPERTY(bool tapToClick READ tapToClick WRITE setTapToClick NOTIFY changed)
     Q_PROPERTY(bool naturalScroll READ naturalScroll WRITE setNaturalScroll NOTIFY changed)
     Q_PROPERTY(double pointerSpeed READ pointerSpeed WRITE setPointerSpeed NOTIFY changed)
+    Q_PROPERTY(double trackpointSpeed READ trackpointSpeed WRITE setTrackpointSpeed NOTIFY changed)
+    Q_PROPERTY(QString trackpointAccelProfile READ trackpointAccelProfile WRITE setTrackpointAccelProfile NOTIFY changed)
+    Q_PROPERTY(bool trackpointNaturalScroll READ trackpointNaturalScroll WRITE setTrackpointNaturalScroll NOTIFY changed)
+    Q_PROPERTY(bool trackpointMiddleButtonScroll READ trackpointMiddleButtonScroll WRITE setTrackpointMiddleButtonScroll NOTIFY changed)
     Q_PROPERTY(QString terminal READ terminal WRITE setTerminal NOTIFY changed)
     Q_PROPERTY(QStringList availableTerminals READ availableTerminals CONSTANT)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath WRITE setWallpaperPath NOTIFY changed)
@@ -129,6 +134,24 @@ public:
 
     double pointerSpeed() const { return m_cfg.pointerSpeed; }
     void setPointerSpeed(double v) { m_cfg.pointerSpeed = qBound(-1.0, v, 1.0); applyAndSave(); }
+
+    bool barFloating() const { return m_cfg.barFloating; }
+    void setBarFloating(bool v) { m_cfg.barFloating = v; applyAndSave(); }
+
+    double trackpointSpeed() const { return m_cfg.trackpointSpeed; }
+    void setTrackpointSpeed(double v) { m_cfg.trackpointSpeed = qBound(-1.0, v, 1.0); applyAndSave(); }
+
+    QString trackpointAccelProfile() const { return m_cfg.trackpointAccelProfile; }
+    void setTrackpointAccelProfile(const QString& v) {
+        m_cfg.trackpointAccelProfile = (v == QStringLiteral("flat")) ? QStringLiteral("flat") : QStringLiteral("adaptive");
+        applyAndSave();
+    }
+
+    bool trackpointNaturalScroll() const { return m_cfg.trackpointNaturalScroll; }
+    void setTrackpointNaturalScroll(bool v) { m_cfg.trackpointNaturalScroll = v; applyAndSave(); }
+
+    bool trackpointMiddleButtonScroll() const { return m_cfg.trackpointMiddleButtonScroll; }
+    void setTrackpointMiddleButtonScroll(bool v) { m_cfg.trackpointMiddleButtonScroll = v; applyAndSave(); }
 
     QString terminal() const { return m_cfg.terminal; }
     void setTerminal(const QString& v) { m_cfg.terminal = v.trimmed(); applyAndSave(); }

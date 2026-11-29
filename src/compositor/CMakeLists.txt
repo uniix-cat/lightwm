@@ -4,6 +4,7 @@ pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+pkg_check_modules(LIBUDEV REQUIRED IMPORTED_TARGET libudev)
 
 set(LAYER_SHELL_XML "${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml")
 set(LAYER_SHELL_SERVER_HDR "${CMAKE_CURRENT_BINARY_DIR}/wlr-layer-shell-unstable-v1-protocol.h")
@@ -54,6 +55,7 @@ target_link_libraries(lightwm-compositor PRIVATE
     PkgConfig::PIXMAN
     PkgConfig::XKBCOMMON
     PkgConfig::LIBINPUT
+    PkgConfig::LIBUDEV
     PkgConfig::XCB
     PkgConfig::GLESV2
     PkgConfig::EGL

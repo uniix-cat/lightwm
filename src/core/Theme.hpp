@@ -62,6 +62,7 @@ class Theme : public QObject {
     Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY changed)
     Q_PROPERTY(int gapsInner READ gapsInner WRITE setGapsInner NOTIFY changed)
     Q_PROPERTY(int barHeight READ barHeight WRITE setBarHeight NOTIFY changed)
+    Q_PROPERTY(bool barFloating READ barFloating NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
     Q_PROPERTY(QString iconFontFamily READ iconFontFamily NOTIFY changed)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY changed)
@@ -100,6 +101,8 @@ public:
     int barHeight() const { return m_barHeight; }
     void setBarHeight(int height);
 
+    bool barFloating() const { return m_barFloating; }
+
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString& family);
 
@@ -123,6 +126,7 @@ private:
     int m_radius = 12;
     int m_gapsInner = 8;
     int m_barHeight = 36;
+    bool m_barFloating = false;
     QString m_fontFamily = QStringLiteral("Sans");
     QString m_iconFontFamily = QStringLiteral("JetBrainsMono Nerd Font Propo");
     QString m_wallpaperPath;

@@ -151,6 +151,7 @@ void Theme::reloadFromConfig() {
     m_radius = cfg.cornerRadius;
     m_gapsInner = cfg.gapsInner;
     m_barHeight = cfg.barHeight;
+    m_barFloating = cfg.barFloating;
     m_fontFamily = cfg.fontFamily;
     const QStringList families = QFontDatabase::families();
     if (families.contains(cfg.iconFontFamily)) {

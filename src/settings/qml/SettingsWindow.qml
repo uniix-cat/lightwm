@@ -390,6 +390,12 @@ ApplicationWindow {
                             }
                         }
 
+                        CheckBox {
+                            text: "Floating Top Bar"
+                            checked: Settings.barFloating
+                            onToggled: Settings.barFloating = checked
+                        }
+
                         RowLayout {
                             spacing: 12
                             Text { text: "Active Opacity: " + Math.round(Settings.activeWindowOpacity * 100) + "%"; color: Theme.textPrimary; Layout.preferredWidth: 160 }
@@ -936,60 +942,119 @@ ApplicationWindow {
                     Item { Layout.fillHeight: true }
                 }
 
-                // 2: Input & Keyboard
-                ColumnLayout {
-                    spacing: 14
-                    Text {
-                        text: "Keyboard & Touchpad"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 18
-                        font.bold: true
-                        color: Theme.textPrimary
-                    }
-                    RowLayout {
-                        spacing: 10
-                        Text { text: "Layouts:"; color: Theme.textPrimary; Layout.preferredWidth: 130 }
-                        TextField {
-                            text: Settings.keyboardLayouts
-                            color: Theme.textPrimary
-                            onEditingFinished: Settings.keyboardLayouts = text
-                        }
-                    }
-                    RowLayout {
-                        spacing: 10
-                        Text { text: "XKB Options:"; color: Theme.textPrimary; Layout.preferredWidth: 130 }
-                        TextField {
-                            text: Settings.keyboardOptions
-                            color: Theme.textPrimary
-                            onEditingFinished: Settings.keyboardOptions = text
-                        }
-                    }
-                    CheckBox {
-                        text: "Touchpad Tap-to-Click"
-                        checked: Settings.tapToClick
-                        onToggled: Settings.tapToClick = checked
-                    }
-                    CheckBox {
-                        text: "Natural Scrolling"
-                        checked: Settings.naturalScroll
-                        onToggled: Settings.naturalScroll = checked
-                    }
-                    RowLayout {
-                        spacing: 12
+                // 3: Input & Keyboard
+                ScrollView {
+                    id: inputScroll
+                    clip: true
+
+                    ColumnLayout {
+                        width: inputScroll.availableWidth
+                        spacing: 14
                         Text {
-                            text: "Pointer / Touchpad Speed: " + Settings.pointerSpeed.toFixed(2)
+                            text: "Keyboard, Touchpad & TrackPoint"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 18
+                            font.bold: true
                             color: Theme.textPrimary
-                            Layout.preferredWidth: 220
                         }
-                        Slider {
-                            from: -1.0
-                            to: 1.0
-                            stepSize: 0.05
-                            value: Settings.pointerSpeed
-                            onMoved: Settings.pointerSpeed = Math.round(value * 20) / 20
+                        RowLayout {
+                            spacing: 10
+                            Text { text: "Layouts:"; color: Theme.textPrimary; Layout.preferredWidth: 130 }
+                            TextField {
+                                text: Settings.keyboardLayouts
+                                color: Theme.textPrimary
+                                onEditingFinished: Settings.keyboardLayouts = text
+                            }
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Text { text: "XKB Options:"; color: Theme.textPrimary; Layout.preferredWidth: 130 }
+                            TextField {
+                                text: Settings.keyboardOptions
+                                color: Theme.textPrimary
+                                onEditingFinished: Settings.keyboardOptions = text
+                            }
+                        }
+                        CheckBox {
+                            text: "Touchpad Tap-to-Click"
+                            checked: Settings.tapToClick
+                            onToggled: Settings.tapToClick = checked
+                        }
+                        CheckBox {
+                            text: "Natural Scrolling"
+                            checked: Settings.naturalScroll
+                            onToggled: Settings.naturalScroll = checked
+                        }
+                        RowLayout {
+                            spacing: 12
+                            Text {
+                                text: "Pointer / Touchpad Speed: " + Settings.pointerSpeed.toFixed(2)
+                                color: Theme.textPrimary
+                                Layout.preferredWidth: 220
+                            }
+                            Slider {
+                                from: -1.0
+                                to: 1.0
+                                stepSize: 0.05
+                                value: Settings.pointerSpeed
+                                onMoved: Settings.pointerSpeed = Math.round(value * 20) / 20
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 1
+                            color: Theme.borderInactive
+                            Layout.topMargin: 4
+                            Layout.bottomMargin: 4
+                        }
+
+                        Text {
+                            text: "TrackPoint"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 15
+                            font.bold: true
+                            color: Theme.textPrimary
+                        }
+                        RowLayout {
+                            spacing: 12
+                            Text {
+                                text: "TrackPoint Speed: " + Settings.trackpointSpeed.toFixed(2)
+                                color: Theme.textPrimary
+                                Layout.preferredWidth: 220
+                            }
+                            Slider {
+                                from: -1.0
+                                to: 1.0
+                                stepSize: 0.05
+                                value: Settings.trackpointSpeed
+                                onMoved: Settings.trackpointSpeed = Math.round(value * 20) / 20
+                            }
+                        }
+                        RowLayout {
+                            spacing: 12
+                            Text {
+                                text: "Acceleration Profile:"
+                                color: Theme.textPrimary
+                                Layout.preferredWidth: 220
+                            }
+                            ComboBox {
+                                model: ["adaptive", "flat"]
+                                currentIndex: Settings.trackpointAccelProfile === "flat" ? 1 : 0
+                                onActivated: Settings.trackpointAccelProfile = currentText
+                            }
+                        }
+                        CheckBox {
+                            text: "TrackPoint Natural Scrolling"
+                            checked: Settings.trackpointNaturalScroll
+                            onToggled: Settings.trackpointNaturalScroll = checked
+                        }
+                        CheckBox {
+                            text: "Middle-Button TrackPoint Scrolling"
+                            checked: Settings.trackpointMiddleButtonScroll
+                            onToggled: Settings.trackpointMiddleButtonScroll = checked
                         }
                     }
-                    Item { Layout.fillHeight: true }
                 }
 
                 // 3: Displays & Fractional Scaling

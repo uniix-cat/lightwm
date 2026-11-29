@@ -71,6 +71,7 @@ ConfigData ConfigStore::load() {
     cfg.fontFamily = root.value(QStringLiteral("fontFamily")).toString(cfg.fontFamily);
     cfg.iconFontFamily = root.value(QStringLiteral("iconFontFamily")).toString(cfg.iconFontFamily);
     cfg.barHeight = root.value(QStringLiteral("barHeight")).toInt(cfg.barHeight);
+    cfg.barFloating = root.value(QStringLiteral("barFloating")).toBool(cfg.barFloating);
     cfg.wallpaperPath = root.value(QStringLiteral("wallpaperPath")).toString(cfg.wallpaperPath);
     cfg.wallpaperMode = root.value(QStringLiteral("wallpaperMode")).toString(cfg.wallpaperMode);
     cfg.blurEnabled = root.value(QStringLiteral("blurEnabled")).toBool(cfg.blurEnabled);
@@ -98,6 +99,11 @@ ConfigData ConfigStore::load() {
     cfg.tapToClick = root.value(QStringLiteral("tapToClick")).toBool(cfg.tapToClick);
     cfg.naturalScroll = root.value(QStringLiteral("naturalScroll")).toBool(cfg.naturalScroll);
     cfg.pointerSpeed = qBound(-1.0, root.value(QStringLiteral("pointerSpeed")).toDouble(cfg.pointerSpeed), 1.0);
+    cfg.trackpointSpeed = qBound(-1.0, root.value(QStringLiteral("trackpointSpeed")).toDouble(cfg.trackpointSpeed), 1.0);
+    const QString tpProfile = root.value(QStringLiteral("trackpointAccelProfile")).toString(cfg.trackpointAccelProfile);
+    cfg.trackpointAccelProfile = (tpProfile == QStringLiteral("flat")) ? QStringLiteral("flat") : QStringLiteral("adaptive");
+    cfg.trackpointNaturalScroll = root.value(QStringLiteral("trackpointNaturalScroll")).toBool(cfg.trackpointNaturalScroll);
+    cfg.trackpointMiddleButtonScroll = root.value(QStringLiteral("trackpointMiddleButtonScroll")).toBool(cfg.trackpointMiddleButtonScroll);
 
     cfg.terminal = root.value(QStringLiteral("terminal")).toString(cfg.terminal);
 
@@ -175,6 +181,7 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("fontFamily"), cfg.fontFamily);
     root.insert(QStringLiteral("iconFontFamily"), cfg.iconFontFamily);
     root.insert(QStringLiteral("barHeight"), cfg.barHeight);
+    root.insert(QStringLiteral("barFloating"), cfg.barFloating);
     root.insert(QStringLiteral("wallpaperPath"), cfg.wallpaperPath);
     root.insert(QStringLiteral("wallpaperMode"), cfg.wallpaperMode);
     root.insert(QStringLiteral("blurEnabled"), cfg.blurEnabled);
@@ -201,6 +208,10 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("tapToClick"), cfg.tapToClick);
     root.insert(QStringLiteral("naturalScroll"), cfg.naturalScroll);
     root.insert(QStringLiteral("pointerSpeed"), cfg.pointerSpeed);
+    root.insert(QStringLiteral("trackpointSpeed"), cfg.trackpointSpeed);
+    root.insert(QStringLiteral("trackpointAccelProfile"), cfg.trackpointAccelProfile);
+    root.insert(QStringLiteral("trackpointNaturalScroll"), cfg.trackpointNaturalScroll);
+    root.insert(QStringLiteral("trackpointMiddleButtonScroll"), cfg.trackpointMiddleButtonScroll);
 
     root.insert(QStringLiteral("terminal"), cfg.terminal);
 

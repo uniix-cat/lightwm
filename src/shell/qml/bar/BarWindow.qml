@@ -17,12 +17,12 @@ Window {
     visible: false
     color: "transparent"
     width: targetScreen ? targetScreen.width : 1280
-    height: Theme.barHeight
+    height: Theme.barFloating ? (Theme.barHeight + 10) : Theme.barHeight
 
     LayerShell.Window.screen: targetScreen
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
     LayerShell.Window.layer: LayerShell.Window.LayerTop
-    LayerShell.Window.exclusionZone: Theme.barHeight
+    LayerShell.Window.exclusionZone: Theme.barFloating ? (Theme.barHeight + 8) : Theme.barHeight
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.scope: "lightwm-bar"
 
@@ -31,10 +31,18 @@ Window {
     Rectangle {
         id: barRoot
         anchors.fill: parent
+        anchors.topMargin: Theme.barFloating ? 8 : 0
+        anchors.bottomMargin: Theme.barFloating ? 2 : 0
+        anchors.leftMargin: Theme.barFloating ? 12 : 0
+        anchors.rightMargin: Theme.barFloating ? 12 : 0
+        radius: Theme.barFloating ? Math.min(Theme.radius, 12) : 0
         color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.95)
+        border.width: Theme.barFloating ? 1 : 0
+        border.color: Theme.borderInactive
 
-        // Subtle 1px bottom border matching SettingsWindow borders
+        // Subtle 1px bottom border matching SettingsWindow borders (docked mode)
         Rectangle {
+            visible: !Theme.barFloating
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -48,7 +56,7 @@ Window {
             anchors.left: parent.left
             anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: -0.5
+            anchors.verticalCenterOffset: Theme.barFloating ? 0 : -0.5
             height: barWin.zoneHeight
             implicitWidth: leftRow.implicitWidth + 8
             radius: barWin.zoneRadius
@@ -119,7 +127,7 @@ Window {
             id: titleText
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: -0.5
+            anchors.verticalCenterOffset: Theme.barFloating ? 0 : -0.5
             width: Math.min(implicitWidth, Math.max(0, barRoot.width - leftZone.width - rightZone.width - 48))
             visible: width > 24
             text: Wm.activeTitle.length > 0 ? Wm.activeTitle : "LightWM"
@@ -137,7 +145,7 @@ Window {
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: -0.5
+            anchors.verticalCenterOffset: Theme.barFloating ? 0 : -0.5
             height: barWin.zoneHeight
             implicitWidth: rightRow.implicitWidth + 16
             radius: barWin.zoneRadius
