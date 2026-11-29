@@ -28,6 +28,9 @@ public:
 
     // Writes GTK3/GTK4/qt6ct/qt5ct/kdeglobals/cursor files, updates gsettings & session env
     static void apply(const ConfigData& cfg);
+
+    // Resets GNOME accent-color override back to default when leaving adaptive theme
+    static void resetAdaptiveAccent();
 };
 
 } // namespace lightwm

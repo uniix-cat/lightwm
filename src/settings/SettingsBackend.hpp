@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Config.hpp"
+#include <QColor>
 #include <QLocalSocket>
 #include <QObject>
 #include <QStringList>
@@ -13,6 +14,12 @@ namespace lightwm::settings {
 class SettingsBackend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString themeName READ themeName WRITE setThemeName NOTIFY changed)
+    Q_PROPERTY(QString adaptiveThemeTone READ adaptiveThemeTone WRITE setAdaptiveThemeTone NOTIFY changed)
+    Q_PROPERTY(QColor adaptivePreviewBg READ adaptivePreviewBg NOTIFY changed)
+    Q_PROPERTY(QColor adaptivePreviewSurface READ adaptivePreviewSurface NOTIFY changed)
+    Q_PROPERTY(QColor adaptivePreviewAccent READ adaptivePreviewAccent NOTIFY changed)
+    Q_PROPERTY(QColor adaptivePreviewAccentStrong READ adaptivePreviewAccentStrong NOTIFY changed)
+    Q_PROPERTY(QColor adaptivePreviewText READ adaptivePreviewText NOTIFY changed)
     Q_PROPERTY(int gapsInner READ gapsInner WRITE setGapsInner NOTIFY changed)
     Q_PROPERTY(int gapsOuter READ gapsOuter WRITE setGapsOuter NOTIFY changed)
     Q_PROPERTY(int borderWidth READ borderWidth WRITE setBorderWidth NOTIFY changed)
@@ -65,7 +72,16 @@ public:
     explicit SettingsBackend(QObject* parent = nullptr);
 
     QString themeName() const { return m_cfg.themeName; }
-    void setThemeName(const QString& v) { m_cfg.themeName = v; applyAndSave(); }
+    void setThemeName(const QString& v);
+
+    QString adaptiveThemeTone() const { return m_cfg.adaptiveThemeTone; }
+    void setAdaptiveThemeTone(const QString& v);
+
+    QColor adaptivePreviewBg() const;
+    QColor adaptivePreviewSurface() const;
+    QColor adaptivePreviewAccent() const;
+    QColor adaptivePreviewAccentStrong() const;
+    QColor adaptivePreviewText() const;
 
     int gapsInner() const { return m_cfg.gapsInner; }
     void setGapsInner(int v) { m_cfg.gapsInner = v; applyAndSave(); }
@@ -108,7 +124,7 @@ public:
     QStringList availableTerminals() const;
 
     QString wallpaperPath() const { return m_cfg.wallpaperPath; }
-    void setWallpaperPath(const QString& v) { m_cfg.wallpaperPath = v; applyAndSave(); }
+    void setWallpaperPath(const QString& v);
 
     QString wallpaperMode() const { return m_cfg.wallpaperMode; }
     void setWallpaperMode(const QString& v) { m_cfg.wallpaperMode = v; applyAndSave(); }

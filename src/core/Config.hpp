@@ -16,7 +16,8 @@ struct ShortcutEntry {
 
 struct ConfigData {
     // Appearance & theming
-    QString themeName = QStringLiteral("pine"); // "cream" or "pine"
+    QString themeName = QStringLiteral("pine"); // "cream", "pine", or "adaptive"
+    QString adaptiveThemeTone = QStringLiteral("auto"); // "auto", "dark", "light"
     int gapsInner = 8;
     int gapsOuter = 12;
     int borderWidth = 2;

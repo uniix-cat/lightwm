@@ -1,7 +1,8 @@
 # AGENTS.md — Руководство для ИИ-агентов по LightWM
 
 > **ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ДЛЯ ИИ-АГЕНТОВ:**
-> При **любом** изменении архитектуры, добавлении новой фичи, изменении IPC/конфига/протоколов, появлении нового костыля или закрытии старого — **обнови этот файл (`AGENTS.md`) в той же задаче** до коммита/пуша. Не оставляй документацию устаревшей.
+> 1. При **любом** изменении архитектуры, добавлении новой фичи, изменении IPC/конфига/протоколов, появлении нового костыля или закрытии старого — **обнови этот файл (`AGENTS.md`) в той же задаче** до коммита/пуша. Не оставляй документацию устаревшей.
+> 2. После завершения любой задачи с изменениями в коде/пакетах и прохождения проверок **сразу коммить, пушь в GitHub (`origin main`) и запускай сборку в Fedora COPR** (`copr-cli build-package lightwm --name lightwm --nowait`), не дожидаясь отдельного напоминания от пользователя.
 
 ---
 
@@ -27,9 +28,10 @@
      - `protocols/wlr-screencopy-unstable-v1.xml`
      - `protocols/wlr-layer-shell-unstable-v1.xml` (используется `lightwm-compositor` для `server-header`)
 2. **`src/core/` (`lightwm_core`, static lib)**
-   - `Config.hpp/.cpp` — структура `ConfigData` (включая `activeWindowOpacity`, `inactiveWindowOpacity`, `terminalOpacity`, `windowBlurEnabled`, `windowBlurPasses`, `customShaderName`, `liquidGlassStrength`, `windowAnimationsEnabled`, `windowAnimDurationMs`, `windowAnimCurve`, `focusFollowsMouse`, `cursorFollowsFocus`) и `ShortcutEntry` (включая `cycle_focus` / `cycle_focus_prev` с автоподстановкой отсутствующих встроенных биндов при загрузке), чтение/сохранение `~/.config/lightwm/config.json`.
-   - `Theme.hpp/.cpp` — палитры (`pine`, `cream`), `QFileSystemWatcher` за `config.json`, свойства темы/обоев/блюра для QML (`Theme`).
-   - `ToolkitTheme.hpp/.cpp` — автопоиск и применение тем GTK3/GTK4 (`settings.ini` + `gsettings`), Qt5/Qt6 (`qt6ct.conf`, `qt5ct.conf`, `kdeglobals`), иконок, курсоров и переменных окружения (`QT_QPA_PLATFORMTHEME`, `QT_STYLE_OVERRIDE`, `XCURSOR_THEME`, `XCURSOR_SIZE`) с пробросом в `dbus-update-activation-environment` и `systemctl --user`.
+   - `Config.hpp/.cpp` — структура `ConfigData` (включая `themeName` с поддержкой `"adaptive"`, `adaptiveThemeTone`, `activeWindowOpacity`, `inactiveWindowOpacity`, `terminalOpacity`, `windowBlurEnabled`, `windowBlurPasses`, `customShaderName`, `liquidGlassStrength`, `windowAnimationsEnabled`, `windowAnimDurationMs`, `windowAnimCurve`, `focusFollowsMouse`, `cursorFollowsFocus`) и `ShortcutEntry` (включая `cycle_focus` / `cycle_focus_prev` с автоподстановкой отсутствующих встроенных биндов при загрузке), чтение/сохранение `~/.config/lightwm/config.json`.
+   - `Theme.hpp/.cpp` — палитры (`pine`, `cream`, `adaptive` через `paletteForConfig`), `QFileSystemWatcher` за `config.json` с 40 мс дебаунсом, свойства темы/обоев/блюра для QML (`Theme`).
+   - `WallpaperPalette.hpp/.cpp` — извлечение перцептивной яркости и доминирующих акцентных/фоновых цветов из обоев (`QImageReader` с даунскейлом и кэшем `~/.cache/lightwm/wallpaper-palette.json`), генерация высококонтрастной `ThemePalette` (`auto`/`dark`/`light`) и маппинг ближайшего `accent-color` для GNOME/libadwaita.
+   - `ToolkitTheme.hpp/.cpp` — автопоиск и применение тем GTK3/GTK4 (`settings.ini` + `gsettings`, включая `color-scheme` и `accent-color` при активной адаптивной теме), Qt5/Qt6 (`qt6ct.conf`, `qt5ct.conf`, `kdeglobals` включая `[General] AccentColor`), иконок, курсоров и переменных окружения (`QT_QPA_PLATFORMTHEME`, `QT_STYLE_OVERRIDE`, `XCURSOR_THEME`, `XCURSOR_SIZE`) с пробросом в `dbus-update-activation-environment` и `systemctl --user`.
    - `IpcProtocol.hpp` — путь к Unix-сокету `$XDG_RUNTIME_DIR/lightwm-$WAYLAND_DISPLAY.sock`.
 3. **`src/compositor/` (`lightwm-compositor`, executable, `wlroots 0.20` + GLES2)**
    - `WlrCompat.hpp` — C99/C++20 прослойка для заголовков `wlroots`/`xwayland` (`class`/`static`/`namespace`-гварды, обёртки `WlrListener`).
@@ -53,8 +55,8 @@
      - `NetworkService` (D-Bus NetworkManager), `BluetoothService` (D-Bus BlueZ), `AudioService` (libpulse), `BatteryService` (`/sys/class/power_supply`), `BrightnessService` (`/sys/class/backlight` + `logind`), `NotificationService` (`org.freedesktop.Notifications`), `TrayService` (`org.kde.StatusNotifierWatcher`), `ScreenshotService` (`grim` + `wl-copy`), `SessionLockIntegration` + `LockscreenService` (`ext-session-lock-v1` + PAM).
    - `qml/`: `Main.qml`, `bar/` (`BarWindow`, `WorkspacesWidget`, `TrayWidget`, `StatusCluster`), `wallpaper/WallpaperWindow.qml`, `launcher/LauncherOverlay.qml`, `popovers/ControlCenterPopover.qml`, `notifications/` (`NotificationStack`, `OsdOverlay`), `screenshot/ScreenshotOverlay.qml`, `lockscreen/LockscreenOverlay.qml`, `components/ThemeSurface.qml` (матовое стекло на базе `QtQuick.Effects.MultiEffect`).
 5. **`src/settings/` (`lightwm-settings`, executable, чистый Qt6 Quick)**
-   - `SettingsBackend.hpp/.cpp` — чтение/сохранение `ConfigData`, отправка `reload_config` по IPC, получение `outputs` и списка доступных шейдеров, управление темами Qt/GTK и редактором шорткатов.
-   - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance`, `Qt & GTK`, `Tiling & Gaps` (включая секцию `Window Focus`: `Focus Follows Mouse` и `Cursor Follows Focus`), `Input`, `Displays`, `Shortcuts` (включая `Focus Window Left/Down/Up/Right` и `Focus Next/Previous Window`).
+   - `SettingsBackend.hpp/.cpp` — чтение/сохранение `ConfigData`, отправка `reload_config` по IPC, получение `outputs` и списка доступных шейдеров, превью и управление адаптивной палитрой от обоев, управление темами Qt/GTK и редактором шорткатов.
+   - `qml/SettingsWindow.qml` — 6 вкладок: `Appearance` (включая пресет `Adaptive (Wallpaper)`, выбор тона `Auto`/`Dark`/`Light` и тумблер в секции обоев), `Qt & GTK`, `Tiling & Gaps` (включая секцию `Window Focus`: `Focus Follows Mouse` и `Cursor Follows Focus`), `Input`, `Displays`, `Shortcuts` (включая `Focus Window Left/Down/Up/Right` и `Focus Next/Previous Window`).
 6. **`packaging/` и `.copr/`**
    - `lightwm-session` (`exec lightwm-compositor -s "lightwm-init"`), `lightwm-init` (проброс `WAYLAND_DISPLAY` + `DISPLAY` в D-Bus/systemd, polkit-агент, `exec lightwm-shell`), `.desktop`-файлы, udev-правило, `PKGBUILD`, `packaging/lightwm.spec` и `.copr/Makefile` (метод `make_srpm` для COPR).
 
@@ -69,6 +71,7 @@
   - **Этап 4**: Dual Kawase blur за окнами (`BlurPipeline`), эффекты `liquid_glass` / `frosted` / `none`, hot-reload пользовательских `.frag` шейдеров через `inotify` (`ShaderWatcher`) с откатом при ошибке GLSL, настройки в `SettingsWindow.qml`.
   - **Этап 5 + анимация свайпа**: `SessionLock` (`ext-session-lock-v1`), `XWaylandBridge` (ленивый `wlr_xwayland` + тайлинг/рамки/шейдеры для X11 окон и `override_redirect`), настройки `libinput` в `InputController`, `wlr_pointer_gestures_v1`, 3-пальцевые свайпы и плавная анимация переключения воркспейсов (`WorkspaceManager` + `ShaderRenderer`), перевод `lightwm-session`, `lightwm-init`, `lightwm.spec`, `PKGBUILD` с River на `lightwm-compositor`, удаление `src/wm/` и `river-protocols`.
 - **Анимации открытия и закрытия окон по кривой Безье**: кубический солвер `WorkspaceManager::evaluateAnimCurve` (по умолчанию `"ease-in"` — медленный старт и быстрое ускорение в конце, плюс пресеты `"ease-in-quint"`, `"ease-out"`, `"ease-in-out"`, `"linear"` и строка `"x1,y1,x2,y2"`), GL FBO-кэш снимков `m_windowSnapshots` в `ShaderRenderer` для плавного схлопывания закрытых окон поверх перетайленных соседей и настройки во вкладке `Appearance` (`SettingsWindow.qml`).
+- **Адаптивная тема под обои**: режим `theme: "adaptive"` (`WallpaperPalette`), извлечение палитры из обоев с кэшированием и автопереключением светлого/тёмного тона (`adaptiveThemeTone`: `auto`/`dark`/`light`), синхронизация палитры композитора (`Server`/`OutputPipeline`/`WorkspaceManager`), оболочки (`Theme`), GTK/libadwaita (`color-scheme`, `accent-color`) и Qt/KDE (`kdeglobals` `AccentColor`), плюс превью и настройки в `SettingsWindow.qml`.
 - Frosted-glass Gaussian Blur в `lightwm-shell`, дробное масштабирование мониторов, живые темы Qt/GTK, редактор шорткатов, лаунчер, трей, уведомления, OSD, скриншоты, lockscreen (`ext-session-lock-v1` + PAM), сборка Fedora COPR (`uncat/lightwm`).
 
 ---
@@ -91,7 +94,6 @@
   - `NetworkService.cpp` и `BluetoothService.cpp` выполняют синхронные `QDBusInterface::call(...)` в UI-потоке.
   - `IpcServer.cpp::broadcastState` не имеет буфера доотправки при частичном `send()` / `EAGAIN`.
   - `LockscreenService.cpp` хардкодит PAM-сервис `"system-auth"` и не зануляет `passBytes` после `pam_authenticate`.
-  - `Theme.cpp` использует `QFileSystemWatcher` без дебаунса — быстрая перезапись `config.json` может читаться в момент неполной записи.
 - **Тесты**:
   - Нет автоматических unit/integration-тестов в CMake (`CTest`).
 
@@ -140,6 +142,6 @@
   ```bash
   WLR_BACKENDS=wayland ./build/src/compositor/lightwm-compositor -s "./build/src/shell/lightwm-shell"
   ```
-- **Публикация в GitHub и Fedora COPR:**
-  - Пушить в `origin main` (`https://github.com/uniix-cat/lightwm.git`).
-  - Запуск сборки COPR: `copr-cli build-package lightwm --name lightwm --nowait`.
+- **Публикация в GitHub и Fedora COPR (обязательно после каждой задачи с кодом):**
+  - Закоммитить изменения вместе с обновлённым `AGENTS.md` и запушить в `origin main` (`https://github.com/uniix-cat/lightwm.git`).
+  - Сразу запустить сборку COPR: `copr-cli build-package lightwm --name lightwm --nowait`.

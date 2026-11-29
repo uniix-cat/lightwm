@@ -119,17 +119,19 @@ ApplicationWindow {
                             color: Theme.textPrimary
                         }
 
-                        RowLayout {
-                            spacing: 12
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 10
                             Repeater {
                                 model: [
-                                    { id: "pine", title: "Slate & Pine (Dark)", bg: "#1e2224", accent: "#2d6a4f" },
-                                    { id: "cream", title: "Cream & Butter (Light)", bg: "#fffdd0", accent: "#ffec8b" }
+                                    { id: "pine", title: "Slate & Pine (Dark)", bg: "#1e2224", accent: "#2d6a4f", accentStrong: "#40916c", fg: "#eceff1" },
+                                    { id: "cream", title: "Cream & Butter (Light)", bg: "#fffdd0", accent: "#ffec8b", accentStrong: "#e0c244", fg: "#2a2618" },
+                                    { id: "adaptive", title: "Adaptive (Wallpaper)", bg: Settings.adaptivePreviewBg, accent: Settings.adaptivePreviewAccent, accentStrong: Settings.adaptivePreviewAccentStrong, fg: Settings.adaptivePreviewText }
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
-                                    width: 210
-                                    height: 96
+                                    width: 170
+                                    height: 92
                                     radius: Theme.radius
                                     color: modelData.bg
                                     border.width: Settings.themeName === modelData.id ? 3 : 1
@@ -138,18 +140,29 @@ ApplicationWindow {
                                     ColumnLayout {
                                         anchors.fill: parent
                                         anchors.margins: 12
-                                        Rectangle {
-                                            width: 44
-                                            height: 18
-                                            radius: 9
-                                            color: modelData.accent
+                                        RowLayout {
+                                            spacing: 6
+                                            Rectangle {
+                                                width: 36
+                                                height: 16
+                                                radius: 8
+                                                color: modelData.accent
+                                            }
+                                            Rectangle {
+                                                width: 18
+                                                height: 16
+                                                radius: 8
+                                                color: modelData.accentStrong
+                                            }
                                         }
                                         Text {
                                             text: modelData.title
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.bold: true
-                                            color: modelData.id === "cream" ? "#2a2618" : "#eceff1"
+                                            color: modelData.fg
+                                            wrapMode: Text.Wrap
+                                            Layout.fillWidth: true
                                         }
                                     }
 
@@ -158,6 +171,91 @@ ApplicationWindow {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: Settings.themeName = modelData.id
                                     }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            visible: Settings.themeName === "adaptive"
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text {
+                                    text: "Adaptive Tone:"
+                                    font.family: Theme.fontFamily
+                                    color: Theme.textPrimary
+                                    Layout.preferredWidth: 160
+                                }
+                                Repeater {
+                                    model: [
+                                        { id: "auto", label: "Auto (Wallpaper)" },
+                                        { id: "dark", label: "Dark" },
+                                        { id: "light", label: "Light" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isCurrent: Settings.adaptiveThemeTone === modelData.id
+                                        width: toneText.implicitWidth + 18
+                                        height: 28
+                                        radius: Theme.radius - 3
+                                        color: isCurrent ? Theme.accent : Theme.surfaceElevated
+                                        border.width: 1
+                                        border.color: isCurrent ? Theme.accentStrong : Theme.borderInactive
+
+                                        Text {
+                                            id: toneText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                                            color: isCurrent ? Theme.textOnAccent : Theme.textPrimary
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Settings.adaptiveThemeTone = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                spacing: 8
+                                Text {
+                                    text: "Extracted Palette:"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 12
+                                    color: Theme.textSecondary
+                                    Layout.preferredWidth: 160
+                                }
+                                Repeater {
+                                    model: [
+                                        Settings.adaptivePreviewBg,
+                                        Settings.adaptivePreviewSurface,
+                                        Settings.adaptivePreviewAccent,
+                                        Settings.adaptivePreviewAccentStrong
+                                    ]
+                                    delegate: Rectangle {
+                                        required property color modelData
+                                        width: 20
+                                        height: 20
+                                        radius: 6
+                                        color: modelData
+                                        border.width: 1
+                                        border.color: Theme.borderInactive
+                                    }
+                                }
+                                Text {
+                                    visible: Settings.wallpaperPath.length === 0
+                                    text: "Choose a wallpaper below to extract colors"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    color: Theme.textSecondary
                                 }
                             }
                         }
@@ -402,6 +500,12 @@ ApplicationWindow {
                                         onActivated: Settings.wallpaperMode = currentText
                                     }
                                 }
+
+                                CheckBox {
+                                    text: "Adapt system theme to wallpaper"
+                                    checked: Settings.themeName === "adaptive"
+                                    onToggled: Settings.themeName = checked ? "adaptive" : (Theme.isDark ? "pine" : "cream")
+                                }
                             }
                         }
 
@@ -442,6 +546,8 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 12
+                            enabled: Settings.themeName !== "adaptive"
+                            opacity: enabled ? 1.0 : 0.6
                             Text {
                                 text: "Color Scheme:"
                                 font.family: Theme.fontFamily
@@ -481,6 +587,16 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                        }
+
+                        Text {
+                            visible: Settings.themeName === "adaptive"
+                            text: "Color Scheme (" + Settings.colorScheme + ") & accent follow your wallpaper. Adjust Adaptive Tone in Appearance."
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            color: Theme.textSecondary
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
                         }
 
                         RowLayout {

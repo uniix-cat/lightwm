@@ -4,9 +4,12 @@
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <cstdint>
 
 namespace lightwm {
+
+struct ConfigData;
 
 struct Rgba32 {
     uint32_t r = 0;
@@ -34,6 +37,8 @@ struct ThemePalette {
 };
 
 ThemePalette paletteForName(const QString& name);
+ThemePalette paletteForConfig(const ConfigData& cfg);
+QString effectiveColorScheme(const ConfigData& cfg);
 Rgba32 toPremultipliedWaylandRgba(const QColor& c);
 
 class Theme : public QObject {
@@ -113,6 +118,7 @@ signals:
 
 private:
     QFileSystemWatcher m_watcher;
+    QTimer m_reloadDebounce;
     ThemePalette m_palette;
     int m_radius = 12;
     int m_gapsInner = 8;

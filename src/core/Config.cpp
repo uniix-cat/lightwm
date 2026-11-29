@@ -55,6 +55,12 @@ ConfigData ConfigStore::load() {
 
     const QJsonObject root = doc.object();
     cfg.themeName = root.value(QStringLiteral("theme")).toString(cfg.themeName);
+    cfg.adaptiveThemeTone = root.value(QStringLiteral("adaptiveThemeTone")).toString(cfg.adaptiveThemeTone).trimmed();
+    if (cfg.adaptiveThemeTone != QStringLiteral("dark") &&
+        cfg.adaptiveThemeTone != QStringLiteral("light") &&
+        cfg.adaptiveThemeTone != QStringLiteral("auto")) {
+        cfg.adaptiveThemeTone = QStringLiteral("auto");
+    }
     cfg.gapsInner = root.value(QStringLiteral("gapsInner")).toInt(cfg.gapsInner);
     cfg.gapsOuter = root.value(QStringLiteral("gapsOuter")).toInt(cfg.gapsOuter);
     cfg.borderWidth = root.value(QStringLiteral("borderWidth")).toInt(cfg.borderWidth);
@@ -155,6 +161,7 @@ bool ConfigStore::save(const ConfigData& cfg) {
 
     QJsonObject root;
     root.insert(QStringLiteral("theme"), cfg.themeName);
+    root.insert(QStringLiteral("adaptiveThemeTone"), cfg.adaptiveThemeTone);
     root.insert(QStringLiteral("gapsInner"), cfg.gapsInner);
     root.insert(QStringLiteral("gapsOuter"), cfg.gapsOuter);
     root.insert(QStringLiteral("borderWidth"), cfg.borderWidth);

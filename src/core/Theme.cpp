@@ -1,8 +1,23 @@
 #include "core/Theme.hpp"
 #include "core/Config.hpp"
+#include "core/WallpaperPalette.hpp"
 #include <QFontDatabase>
 
 namespace lightwm {
+
+namespace {
+
+bool palettesEqual(const ThemePalette& a, const ThemePalette& b) {
+    return a.id == b.id && a.isDark == b.isDark &&
+           a.background == b.background && a.surface == b.surface &&
+           a.surfaceElevated == b.surfaceElevated && a.accent == b.accent &&
+           a.accentStrong == b.accentStrong && a.textPrimary == b.textPrimary &&
+           a.textSecondary == b.textSecondary && a.textOnAccent == b.textOnAccent &&
+           a.borderInactive == b.borderInactive && a.borderActive == b.borderActive &&
+           a.danger == b.danger;
+}
+
+} // namespace
 
 ThemePalette paletteForName(const QString& name) {
     if (name == QStringLiteral("cream")) {
@@ -44,6 +59,22 @@ ThemePalette paletteForName(const QString& name) {
     };
 }
 
+ThemePalette paletteForConfig(const ConfigData& cfg) {
+    if (cfg.themeName == QStringLiteral("adaptive")) {
+        return paletteFromWallpaper(cfg.wallpaperPath, cfg.adaptiveThemeTone);
+    }
+    return paletteForName(cfg.themeName);
+}
+
+QString effectiveColorScheme(const ConfigData& cfg) {
+    if (cfg.themeName == QStringLiteral("adaptive")) {
+        return paletteForConfig(cfg).isDark
+            ? QStringLiteral("prefer-dark")
+            : QStringLiteral("prefer-light");
+    }
+    return cfg.colorScheme.isEmpty() ? QStringLiteral("prefer-dark") : cfg.colorScheme;
+}
+
 Rgba32 toPremultipliedWaylandRgba(const QColor& c) {
     auto scale = [](double v) -> uint32_t {
         const double clamped = qBound(0.0, v, 1.0);
@@ -60,19 +91,25 @@ Rgba32 toPremultipliedWaylandRgba(const QColor& c) {
 
 Theme::Theme(QObject* parent) : QObject(parent) {
     reloadFromConfig();
+    m_reloadDebounce.setSingleShot(true);
+    m_reloadDebounce.setInterval(40);
+    connect(&m_reloadDebounce, &QTimer::timeout, this, &Theme::reloadFromConfig);
+
     const QString cfgPath = ConfigStore::configFilePath();
     m_watcher.addPath(cfgPath);
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this, cfgPath]() {
         if (!m_watcher.files().contains(cfgPath)) {
             m_watcher.addPath(cfgPath);
         }
-        reloadFromConfig();
+        m_reloadDebounce.start();
     });
 }
 
 void Theme::setThemeId(const QString& id) {
-    const ThemePalette next = paletteForName(id);
-    if (m_palette.id == next.id) {
+    ConfigData cfg = ConfigStore::load();
+    cfg.themeName = id;
+    const ThemePalette next = paletteForConfig(cfg);
+    if (palettesEqual(m_palette, next)) {
         return;
     }
     m_palette = next;
@@ -105,7 +142,7 @@ void Theme::setFontFamily(const QString& family) {
 
 void Theme::reloadFromConfig() {
     const ConfigData cfg = ConfigStore::load();
-    m_palette = paletteForName(cfg.themeName);
+    m_palette = paletteForConfig(cfg);
     m_radius = cfg.cornerRadius;
     m_gapsInner = cfg.gapsInner;
     m_barHeight = cfg.barHeight;

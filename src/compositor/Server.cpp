@@ -84,7 +84,7 @@ bool Server::init(const std::string& startupCmd) {
 
     m_startupCmd = startupCmd;
     m_config = ConfigStore::load();
-    m_palette = paletteForName(m_config.themeName);
+    m_palette = paletteForConfig(m_config);
     ToolkitTheme::applyToProcessEnvironment(m_config);
 
     m_display = wl_display_create();
@@ -317,7 +317,7 @@ void Server::spawnTerminal() {
 void Server::reloadConfig() {
     const QString prevShader = m_config.customShaderName;
     m_config = ConfigStore::load();
-    m_palette = paletteForName(m_config.themeName);
+    m_palette = paletteForConfig(m_config);
     ToolkitTheme::applyToProcessEnvironment(m_config);
     if (m_config.customShaderName != prevShader) {
         m_shaderRenderer.reloadShaders(m_config.customShaderName);

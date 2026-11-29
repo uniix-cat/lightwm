@@ -1,6 +1,8 @@
 #include "settings/SettingsBackend.hpp"
 #include "core/IpcProtocol.hpp"
+#include "core/Theme.hpp"
 #include "core/ToolkitTheme.hpp"
+#include "core/WallpaperPalette.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -104,6 +106,71 @@ void SettingsBackend::applyAndSave() {
 void SettingsBackend::applyToolkitAndSave() {
     ToolkitTheme::apply(m_cfg);
     applyAndSave();
+}
+
+void SettingsBackend::setThemeName(const QString& v) {
+    const QString prev = m_cfg.themeName;
+    m_cfg.themeName = v;
+    if (v == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    if (prev == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = (v == QStringLiteral("cream"))
+            ? QStringLiteral("prefer-light")
+            : QStringLiteral("prefer-dark");
+        ToolkitTheme::resetAdaptiveAccent();
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+void SettingsBackend::setAdaptiveThemeTone(const QString& v) {
+    QString normalized = v.trimmed();
+    if (normalized != QStringLiteral("dark") &&
+        normalized != QStringLiteral("light") &&
+        normalized != QStringLiteral("auto")) {
+        normalized = QStringLiteral("auto");
+    }
+    m_cfg.adaptiveThemeTone = normalized;
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+void SettingsBackend::setWallpaperPath(const QString& v) {
+    m_cfg.wallpaperPath = v;
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+QColor SettingsBackend::adaptivePreviewBg() const {
+    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).background;
+}
+
+QColor SettingsBackend::adaptivePreviewSurface() const {
+    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).surface;
+}
+
+QColor SettingsBackend::adaptivePreviewAccent() const {
+    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).accent;
+}
+
+QColor SettingsBackend::adaptivePreviewAccentStrong() const {
+    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).accentStrong;
+}
+
+QColor SettingsBackend::adaptivePreviewText() const {
+    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).textPrimary;
 }
 
 QString SettingsBackend::resolvedQtPlatformTheme() const {

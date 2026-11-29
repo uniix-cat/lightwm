@@ -1,4 +1,6 @@
 #include "core/ToolkitTheme.hpp"
+#include "core/Theme.hpp"
+#include "core/WallpaperPalette.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -359,7 +361,8 @@ QProcessEnvironment ToolkitTheme::childProcessEnvironment(const ConfigData& cfg)
 
 void ToolkitTheme::apply(const ConfigData& cfg) {
     const QString cfgBase = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
-    const bool preferDark = (cfg.colorScheme != QStringLiteral("prefer-light"));
+    const QString scheme = effectiveColorScheme(cfg);
+    const bool preferDark = (scheme != QStringLiteral("prefer-light"));
 
     // 1. GTK 3 & GTK 4 settings.ini
     QMap<QString, QString> gtkUpdates;
@@ -380,8 +383,11 @@ void ToolkitTheme::apply(const ConfigData& cfg) {
     updateIniKeys(cfgBase + QStringLiteral("/gtk-4.0/settings.ini"), QStringLiteral("Settings"), gtkUpdates);
 
     // Live update via gsettings (dconf)
-    setGsetting(QStringLiteral("color-scheme"),
-                cfg.colorScheme.isEmpty() ? QStringLiteral("prefer-dark") : cfg.colorScheme);
+    setGsetting(QStringLiteral("color-scheme"), scheme);
+    if (cfg.themeName == QStringLiteral("adaptive")) {
+        const ThemePalette adaptive = paletteForConfig(cfg);
+        setGsetting(QStringLiteral("accent-color"), nearestGnomeAccentName(adaptive.accentStrong));
+    }
     setGsetting(QStringLiteral("gtk-theme"), cfg.gtkTheme);
     setGsetting(QStringLiteral("icon-theme"), cfg.iconTheme);
     setGsetting(QStringLiteral("cursor-theme"), cfg.cursorTheme);
@@ -404,6 +410,15 @@ void ToolkitTheme::apply(const ConfigData& cfg) {
     if (!cfg.qtStyle.isEmpty()) {
         updateIniKeys(cfgBase + QStringLiteral("/kdeglobals"), QStringLiteral("KDE"),
                       {{QStringLiteral("widgetStyle"), cfg.qtStyle}});
+    }
+    if (cfg.themeName == QStringLiteral("adaptive")) {
+        const ThemePalette adaptive = paletteForConfig(cfg);
+        updateIniKeys(cfgBase + QStringLiteral("/kdeglobals"), QStringLiteral("General"),
+                      {{QStringLiteral("AccentColor"),
+                        QStringLiteral("%1,%2,%3")
+                            .arg(adaptive.accentStrong.red())
+                            .arg(adaptive.accentStrong.green())
+                            .arg(adaptive.accentStrong.blue())}});
     }
 
     // 4. Default XCursor theme fallback
@@ -444,6 +459,10 @@ void ToolkitTheme::apply(const ConfigData& cfg) {
         sysUnset.append(unsetArgs);
         QProcess::startDetached(QStringLiteral("systemctl"), sysUnset);
     }
+}
+
+void ToolkitTheme::resetAdaptiveAccent() {
+    setGsetting(QStringLiteral("accent-color"), QStringLiteral("blue"));
 }
 
 } // namespace lightwm
