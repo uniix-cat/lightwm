@@ -20,7 +20,7 @@ namespace lightwm {
 
 namespace {
 
-constexpr int kCacheVersion = 1;
+constexpr int kCacheVersion = 2;
 constexpr int kHueBuckets = 72; // 5 degrees per bucket
 constexpr double kPi = 3.14159265358979323846;
 
@@ -64,6 +64,8 @@ QJsonObject seedToJson(const WallpaperSeed& seed, const QString& canonicalPath, 
     o.insert(QStringLiteral("valid"), seed.valid);
     o.insert(QStringLiteral("isDark"), seed.isDark);
     o.insert(QStringLiteral("avgLightness"), seed.avgLightness);
+    o.insert(QStringLiteral("accentX"), seed.accentX);
+    o.insert(QStringLiteral("accentY"), seed.accentY);
     if (seed.accent.isValid()) o.insert(QStringLiteral("accent"), seed.accent.name(QColor::HexRgb));
     if (seed.secondaryAccent.isValid()) o.insert(QStringLiteral("secondaryAccent"), seed.secondaryAccent.name(QColor::HexRgb));
     if (seed.surfaceTint.isValid()) o.insert(QStringLiteral("surfaceTint"), seed.surfaceTint.name(QColor::HexRgb));
@@ -79,6 +81,8 @@ bool seedFromJson(const QJsonObject& o, const QString& canonicalPath, qint64 mti
     out.valid = o.value(QStringLiteral("valid")).toBool(false);
     out.isDark = o.value(QStringLiteral("isDark")).toBool(true);
     out.avgLightness = o.value(QStringLiteral("avgLightness")).toDouble(0.25);
+    out.accentX = std::clamp(o.value(QStringLiteral("accentX")).toDouble(0.5), 0.0, 1.0);
+    out.accentY = std::clamp(o.value(QStringLiteral("accentY")).toDouble(0.5), 0.0, 1.0);
     out.accent = QColor(o.value(QStringLiteral("accent")).toString());
     out.secondaryAccent = QColor(o.value(QStringLiteral("secondaryAccent")).toString());
     out.surfaceTint = QColor(o.value(QStringLiteral("surfaceTint")).toString());
@@ -132,11 +136,80 @@ void saveDiskCache(const WallpaperSeed& seed, const QString& canonicalPath, qint
     }
 }
 
+struct ImageIdentity {
+    bool ok = false;
+    QString canonicalPath;
+    qint64 mtimeMs = 0;
+    qint64 size = 0;
+    QString memKey;
+};
+
+ImageIdentity resolveIdentity(const QString& wallpaperPath) {
+    if (wallpaperPath.trimmed().isEmpty()) return {};
+    const QFileInfo fi(wallpaperPath);
+    if (!fi.exists() || !fi.isFile() || !fi.isReadable()) return {};
+
+    ImageIdentity id;
+    id.ok = true;
+    id.canonicalPath = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+    id.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+    id.size = fi.size();
+    id.memKey = QStringLiteral("%1|%2|%3|%4")
+                    .arg(kCacheVersion)
+                    .arg(id.canonicalPath)
+                    .arg(id.mtimeMs)
+                    .arg(id.size);
+    return id;
+}
+
+std::mutex& sharedCacheMutex() {
+    static std::mutex m;
+    return m;
+}
+
+// Decodes and caches a 96x96 thumbnail in RAM so interactive eyedropper dragging does zero disk I/O.
+QImage loadCachedThumb(const ImageIdentity& id) {
+    if (!id.ok) return {};
+    static QHash<QString, QImage> thumbCache;
+    {
+        std::lock_guard<std::mutex> lock(sharedCacheMutex());
+        auto it = thumbCache.constFind(id.memKey);
+        if (it != thumbCache.constEnd()) {
+            return it.value();
+        }
+    }
+
+    QImageReader reader(id.canonicalPath);
+    reader.setAutoTransform(true);
+    const QSize declaredSize = reader.size();
+    if (declaredSize.isValid() && !declaredSize.isEmpty()) {
+        reader.setScaledSize(declaredSize.scaled(96, 96, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+    }
+    QImage img = reader.read();
+    if (img.isNull()) return {};
+
+    if (img.width() > 96 || img.height() > 96) {
+        img = img.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    if (img.format() != QImage::Format_ARGB32 && img.format() != QImage::Format_RGB32) {
+        img = img.convertToFormat(QImage::Format_ARGB32);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(sharedCacheMutex());
+        if (thumbCache.size() > 16) thumbCache.clear();
+        thumbCache.insert(id.memKey, img);
+    }
+    return img;
+}
+
 struct BucketAccum {
     double weight = 0.0;
     double r = 0.0;
     double g = 0.0;
     double b = 0.0;
+    double sumX = 0.0;
+    double sumY = 0.0;
 };
 
 int circularDist(int a, int b) {
@@ -144,11 +217,13 @@ int circularDist(int a, int b) {
     return std::min(d, kHueBuckets - d);
 }
 
-QColor weightedBinColor(const std::array<BucketAccum, kHueBuckets>& bins, int centerBin) {
+QColor weightedBinColor(const std::array<BucketAccum, kHueBuckets>& bins, int centerBin, double& outX, double& outY) {
     double sumW = 0.0;
     double sumR = 0.0;
     double sumG = 0.0;
     double sumB = 0.0;
+    double sumX = 0.0;
+    double sumY = 0.0;
     for (int delta = -1; delta <= 1; ++delta) {
         const int idx = (centerBin + delta + kHueBuckets) % kHueBuckets;
         const double factor = (delta == 0) ? 1.0 : 0.55;
@@ -157,30 +232,21 @@ QColor weightedBinColor(const std::array<BucketAccum, kHueBuckets>& bins, int ce
         sumR += bin.r * factor;
         sumG += bin.g * factor;
         sumB += bin.b * factor;
+        sumX += bin.sumX * factor;
+        sumY += bin.sumY * factor;
     }
     if (sumW <= 1e-6) return {};
+    outX = std::clamp(sumX / sumW, 0.0, 1.0);
+    outY = std::clamp(sumY / sumW, 0.0, 1.0);
     return QColor::fromRgbF(
         std::clamp(sumR / sumW, 0.0, 1.0),
         std::clamp(sumG / sumW, 0.0, 1.0),
         std::clamp(sumB / sumW, 0.0, 1.0));
 }
 
-WallpaperSeed analyzeImageFile(const QString& filePath) {
-    QImageReader reader(filePath);
-    reader.setAutoTransform(true);
-    const QSize declaredSize = reader.size();
-    if (declaredSize.isValid() && !declaredSize.isEmpty()) {
-        reader.setScaledSize(declaredSize.scaled(96, 96, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
-    }
-    QImage img = reader.read();
-    if (img.isNull()) {
+WallpaperSeed analyzeThumb(const QImage& img) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
         return {};
-    }
-    if (img.width() > 96 || img.height() > 96) {
-        img = img.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    }
-    if (img.format() != QImage::Format_ARGB32 && img.format() != QImage::Format_RGB32) {
-        img = img.convertToFormat(QImage::Format_ARGB32);
     }
 
     std::array<BucketAccum, kHueBuckets> bins{};
@@ -194,11 +260,13 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
 
     for (int y = 0; y < img.height(); ++y) {
         const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        const double ny = (y + 0.5) / img.height();
         for (int x = 0; x < img.width(); ++x) {
             const QRgb px = row[x];
             const int alpha = qAlpha(px);
             if (alpha < 32) continue;
 
+            const double nx = (x + 0.5) / img.width();
             const double rf = qRed(px) / 255.0;
             const double gf = qGreen(px) / 255.0;
             const double bf = qBlue(px) / 255.0;
@@ -209,7 +277,6 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
             totalLightness += pLig * pw;
             totalWeight += pw;
 
-            // Balanced midtone weight for background surface harmony
             const double tW = pw * (0.2 + 0.8 * std::sin(kPi * std::clamp(pLig, 0.05, 0.95)));
             tintWeight += tW;
             tintR += rf * tW;
@@ -232,6 +299,8 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
             b.r += rf * chromaW;
             b.g += gf * chromaW;
             b.b += bf * chromaW;
+            b.sumX += nx * chromaW;
+            b.sumY += ny * chromaW;
         }
     }
 
@@ -251,7 +320,6 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
             std::clamp(tintB / tintWeight, 0.0, 1.0));
     }
 
-    // Smooth histogram circularly to avoid isolated noisy spikes
     std::array<double, kHueBuckets> smoothed{};
     constexpr std::array<double, 5> kernel{0.12, 0.22, 0.32, 0.22, 0.12};
     int bestBin = -1;
@@ -270,7 +338,7 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
     }
 
     if (bestBin >= 0 && bestScore > totalWeight * 0.002) {
-        seed.accent = weightedBinColor(bins, bestBin);
+        seed.accent = weightedBinColor(bins, bestBin, seed.accentX, seed.accentY);
 
         int secondBin = -1;
         double secondScore = 0.0;
@@ -281,66 +349,15 @@ WallpaperSeed analyzeImageFile(const QString& filePath) {
             }
         }
         if (secondBin >= 0 && secondScore >= bestScore * 0.18) {
-            seed.secondaryAccent = weightedBinColor(bins, secondBin);
+            double sx = 0.5, sy = 0.5;
+            seed.secondaryAccent = weightedBinColor(bins, secondBin, sx, sy);
         }
     }
 
     return seed;
 }
 
-} // namespace
-
-WallpaperSeed extractWallpaperSeed(const QString& wallpaperPath) {
-    if (wallpaperPath.trimmed().isEmpty()) {
-        return {};
-    }
-
-    const QFileInfo fi(wallpaperPath);
-    if (!fi.exists() || !fi.isFile() || !fi.isReadable()) {
-        return {};
-    }
-
-    const QString canonicalPath = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
-    const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
-    const qint64 size = fi.size();
-    const QString memKey = QStringLiteral("%1|%2|%3|%4")
-                               .arg(kCacheVersion)
-                               .arg(canonicalPath)
-                               .arg(mtimeMs)
-                               .arg(size);
-
-    static std::mutex cacheMutex;
-    static QHash<QString, WallpaperSeed> memCache;
-
-    {
-        std::lock_guard<std::mutex> lock(cacheMutex);
-        auto it = memCache.constFind(memKey);
-        if (it != memCache.constEnd()) {
-            return it.value();
-        }
-    }
-
-    WallpaperSeed diskSeed;
-    if (tryLoadDiskCache(canonicalPath, mtimeMs, size, diskSeed)) {
-        std::lock_guard<std::mutex> lock(cacheMutex);
-        if (memCache.size() > 64) memCache.clear();
-        memCache.insert(memKey, diskSeed);
-        return diskSeed;
-    }
-
-    const WallpaperSeed computed = analyzeImageFile(canonicalPath);
-    if (computed.valid) {
-        saveDiskCache(computed, canonicalPath, mtimeMs, size);
-        std::lock_guard<std::mutex> lock(cacheMutex);
-        if (memCache.size() > 64) memCache.clear();
-        memCache.insert(memKey, computed);
-    }
-    return computed;
-}
-
-ThemePalette paletteFromWallpaper(const QString& wallpaperPath, const QString& adaptiveTone) {
-    const WallpaperSeed seed = extractWallpaperSeed(wallpaperPath);
-
+ThemePalette buildPaletteFromSeed(const WallpaperSeed& seed, const QString& adaptiveTone) {
     bool isDark = true;
     if (adaptiveTone == QStringLiteral("dark")) {
         isDark = true;
@@ -371,7 +388,7 @@ ThemePalette paletteFromWallpaper(const QString& wallpaperPath, const QString& a
     if (seed.surfaceTint.isValid() && seed.surfaceTint.hslHueF() >= 0.0 && seed.surfaceTint.hslSaturationF() >= 0.05) {
         bgHue = seed.surfaceTint.hslHueF();
     } else if (accentSat < 0.14) {
-        bgTintScale = 0.35; // Monochrome wallpapers get neutral slate surfaces
+        bgTintScale = 0.35;
     }
 
     auto makeHsl = [](double h, double s, double l) -> QColor {
@@ -430,6 +447,118 @@ ThemePalette paletteFromWallpaper(const QString& wallpaperPath, const QString& a
     };
 }
 
+} // namespace
+
+WallpaperSeed extractWallpaperSeed(const QString& wallpaperPath) {
+    const ImageIdentity id = resolveIdentity(wallpaperPath);
+    if (!id.ok) {
+        return {};
+    }
+
+    static QHash<QString, WallpaperSeed> memCache;
+    {
+        std::lock_guard<std::mutex> lock(sharedCacheMutex());
+        auto it = memCache.constFind(id.memKey);
+        if (it != memCache.constEnd()) {
+            return it.value();
+        }
+    }
+
+    WallpaperSeed diskSeed;
+    if (tryLoadDiskCache(id.canonicalPath, id.mtimeMs, id.size, diskSeed)) {
+        std::lock_guard<std::mutex> lock(sharedCacheMutex());
+        if (memCache.size() > 64) memCache.clear();
+        memCache.insert(id.memKey, diskSeed);
+        return diskSeed;
+    }
+
+    const QImage thumb = loadCachedThumb(id);
+    const WallpaperSeed computed = analyzeThumb(thumb);
+    if (computed.valid) {
+        saveDiskCache(computed, id.canonicalPath, id.mtimeMs, id.size);
+        std::lock_guard<std::mutex> lock(sharedCacheMutex());
+        if (memCache.size() > 64) memCache.clear();
+        memCache.insert(id.memKey, computed);
+    }
+    return computed;
+}
+
+WallpaperSeed sampleWallpaperPoint(const QString& wallpaperPath, double normX, double normY) {
+    const ImageIdentity id = resolveIdentity(wallpaperPath);
+    if (!id.ok) {
+        return {};
+    }
+
+    const WallpaperSeed base = extractWallpaperSeed(wallpaperPath);
+    const QImage img = loadCachedThumb(id);
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+        return base;
+    }
+
+    const double clampedX = std::clamp(normX, 0.0, 1.0);
+    const double clampedY = std::clamp(normY, 0.0, 1.0);
+    const double cx = clampedX * (img.width() - 1);
+    const double cy = clampedY * (img.height() - 1);
+    const int radius = 3;
+    const double sigma2 = 2.5;
+
+    double sumW = 0.0;
+    double sumR = 0.0;
+    double sumG = 0.0;
+    double sumB = 0.0;
+
+    for (int dy = -radius; dy <= radius; ++dy) {
+        const int py = std::clamp(static_cast<int>(std::lround(cy)) + dy, 0, img.height() - 1);
+        const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(py));
+        for (int dx = -radius; dx <= radius; ++dx) {
+            const int px = std::clamp(static_cast<int>(std::lround(cx)) + dx, 0, img.width() - 1);
+            const QRgb argb = row[px];
+            const int alpha = qAlpha(argb);
+            if (alpha < 32) continue;
+
+            const QColor col = QColor::fromRgb(argb);
+            const double dist2 = static_cast<double>(dx * dx + dy * dy);
+            const double spatialW = std::exp(-dist2 / (2.0 * sigma2));
+            const double satBoost = 0.35 + 0.65 * std::max<double>(0.0, col.hslSaturationF());
+            const double w = spatialW * satBoost * (alpha / 255.0);
+
+            sumW += w;
+            sumR += col.redF() * w;
+            sumG += col.greenF() * w;
+            sumB += col.blueF() * w;
+        }
+    }
+
+    if (sumW <= 1e-6) {
+        return base;
+    }
+
+    const QColor sampled = QColor::fromRgbF(
+        std::clamp(sumR / sumW, 0.0, 1.0),
+        std::clamp(sumG / sumW, 0.0, 1.0),
+        std::clamp(sumB / sumW, 0.0, 1.0));
+
+    WallpaperSeed seed = base;
+    seed.valid = true;
+    seed.accentX = clampedX;
+    seed.accentY = clampedY;
+    seed.accent = sampled;
+    seed.surfaceTint = sampled;
+    return seed;
+}
+
+ThemePalette paletteFromWallpaper(
+    const QString& wallpaperPath,
+    const QString& adaptiveTone,
+    bool customSample,
+    double sampleX,
+    double sampleY) {
+    const WallpaperSeed seed = customSample
+        ? sampleWallpaperPoint(wallpaperPath, sampleX, sampleY)
+        : extractWallpaperSeed(wallpaperPath);
+    return buildPaletteFromSeed(seed, adaptiveTone);
+}
+
 QString nearestGnomeAccentName(const QColor& c) {
     if (!c.isValid() || c.hslSaturationF() < 0.15) {
         return QStringLiteral("slate");
@@ -463,7 +592,6 @@ QString nearestGnomeAccentName(const QColor& c) {
         const double dr = c.redF() - rc.redF();
         const double dg = c.greenF() - rc.greenF();
         const double db = c.blueF() - rc.blueF();
-        // Hue distance dominates, with Euclidean RGB tie-breaker
         const double cost = (dh / 180.0) * 3.0 + std::sqrt(dr * dr + dg * dg + db * db);
         if (cost < bestCost) {
             bestCost = cost;

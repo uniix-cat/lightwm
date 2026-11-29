@@ -258,6 +258,127 @@ ApplicationWindow {
                                     color: Theme.textSecondary
                                 }
                             }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                visible: Settings.wallpaperPath.length > 0
+
+                                Rectangle {
+                                    width: 256
+                                    height: 144
+                                    radius: Theme.radius - 2
+                                    clip: true
+                                    color: Theme.background
+                                    border.width: 1
+                                    border.color: Theme.borderActive
+
+                                    Image {
+                                        id: colorPickerImage
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        source: Settings.wallpaperPath.length > 0 ? ("file://" + Settings.wallpaperPath) : ""
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+
+                                        function normalizedPoint(mx, my) {
+                                            var pw = paintedWidth > 0 ? paintedWidth : width
+                                            var ph = paintedHeight > 0 ? paintedHeight : height
+                                            var ox = (width - pw) * 0.5
+                                            var oy = (height - ph) * 0.5
+                                            return {
+                                                u: Math.max(0.0, Math.min(1.0, (mx - ox) / pw)),
+                                                v: Math.max(0.0, Math.min(1.0, (my - oy) / ph))
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            readonly property real pw: colorPickerImage.paintedWidth > 0 ? colorPickerImage.paintedWidth : colorPickerImage.width
+                                            readonly property real ph: colorPickerImage.paintedHeight > 0 ? colorPickerImage.paintedHeight : colorPickerImage.height
+                                            width: 22
+                                            height: 22
+                                            radius: 11
+                                            color: "#00000000"
+                                            border.width: 2
+                                            border.color: "#ffffff"
+                                            x: (colorPickerImage.width - pw) * 0.5 + Settings.adaptiveSampleX * pw - width * 0.5
+                                            y: (colorPickerImage.height - ph) * 0.5 + Settings.adaptiveSampleY * ph - height * 0.5
+                                            visible: colorPickerImage.status === Image.Ready
+
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: 24
+                                                height: 24
+                                                radius: 12
+                                                color: "transparent"
+                                                border.width: 1
+                                                border.color: "#aa000000"
+                                                z: -1
+                                            }
+
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: 12
+                                                height: 12
+                                                radius: 6
+                                                color: Settings.adaptivePreviewAccentStrong
+                                                border.width: 1
+                                                border.color: "#000000"
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.CrossCursor
+                                            onPressed: function(mouse) {
+                                                var pt = colorPickerImage.normalizedPoint(mouse.x, mouse.y)
+                                                Settings.previewAdaptiveSamplePoint(pt.u, pt.v)
+                                            }
+                                            onPositionChanged: function(mouse) {
+                                                if (!pressed) return
+                                                var pt = colorPickerImage.normalizedPoint(mouse.x, mouse.y)
+                                                Settings.previewAdaptiveSamplePoint(pt.u, pt.v)
+                                            }
+                                            onReleased: function(mouse) {
+                                                var pt = colorPickerImage.normalizedPoint(mouse.x, mouse.y)
+                                                Settings.commitAdaptiveSamplePoint(pt.u, pt.v)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        text: Settings.adaptiveCustomSample
+                                            ? ("Color Source: Custom point (" + Math.round(Settings.adaptiveSampleX * 100) + "%, " + Math.round(Settings.adaptiveSampleY * 100) + "%)")
+                                            : "Color Source: Auto-detected dominant"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        color: Theme.textPrimary
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Text {
+                                        text: "Click or drag on the wallpaper preview to sample theme colors from any specific spot (e.g. grass instead of sky)."
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 11
+                                        color: Theme.textSecondary
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Button {
+                                        text: "Use Auto Color"
+                                        visible: Settings.adaptiveCustomSample
+                                        onClicked: Settings.resetAdaptiveSamplePoint()
+                                    }
+                                }
+                            }
                         }
 
                         RowLayout {

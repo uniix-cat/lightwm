@@ -61,7 +61,12 @@ ThemePalette paletteForName(const QString& name) {
 
 ThemePalette paletteForConfig(const ConfigData& cfg) {
     if (cfg.themeName == QStringLiteral("adaptive")) {
-        return paletteFromWallpaper(cfg.wallpaperPath, cfg.adaptiveThemeTone);
+        return paletteFromWallpaper(
+            cfg.wallpaperPath,
+            cfg.adaptiveThemeTone,
+            cfg.adaptiveCustomSample,
+            cfg.adaptiveSampleX,
+            cfg.adaptiveSampleY);
     }
     return paletteForName(cfg.themeName);
 }

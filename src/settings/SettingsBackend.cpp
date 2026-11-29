@@ -144,6 +144,9 @@ void SettingsBackend::setAdaptiveThemeTone(const QString& v) {
 }
 
 void SettingsBackend::setWallpaperPath(const QString& v) {
+    if (m_cfg.wallpaperPath != v) {
+        m_cfg.adaptiveCustomSample = false;
+    }
     m_cfg.wallpaperPath = v;
     if (m_cfg.themeName == QStringLiteral("adaptive")) {
         m_cfg.colorScheme = effectiveColorScheme(m_cfg);
@@ -153,24 +156,78 @@ void SettingsBackend::setWallpaperPath(const QString& v) {
     applyAndSave();
 }
 
+double SettingsBackend::adaptiveSampleX() const {
+    if (m_cfg.adaptiveCustomSample) {
+        return m_cfg.adaptiveSampleX;
+    }
+    const WallpaperSeed seed = extractWallpaperSeed(m_cfg.wallpaperPath);
+    return seed.valid ? seed.accentX : 0.5;
+}
+
+double SettingsBackend::adaptiveSampleY() const {
+    if (m_cfg.adaptiveCustomSample) {
+        return m_cfg.adaptiveSampleY;
+    }
+    const WallpaperSeed seed = extractWallpaperSeed(m_cfg.wallpaperPath);
+    return seed.valid ? seed.accentY : 0.5;
+}
+
+void SettingsBackend::previewAdaptiveSamplePoint(double x, double y) {
+    m_cfg.adaptiveCustomSample = true;
+    m_cfg.adaptiveSampleX = qBound(0.0, x, 1.0);
+    m_cfg.adaptiveSampleY = qBound(0.0, y, 1.0);
+    emit changed();
+}
+
+void SettingsBackend::commitAdaptiveSamplePoint(double x, double y) {
+    m_cfg.adaptiveCustomSample = true;
+    m_cfg.adaptiveSampleX = qBound(0.0, x, 1.0);
+    m_cfg.adaptiveSampleY = qBound(0.0, y, 1.0);
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+void SettingsBackend::resetAdaptiveSamplePoint() {
+    m_cfg.adaptiveCustomSample = false;
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+static ThemePalette previewPaletteFor(const ConfigData& cfg) {
+    return paletteFromWallpaper(
+        cfg.wallpaperPath,
+        cfg.adaptiveThemeTone,
+        cfg.adaptiveCustomSample,
+        cfg.adaptiveSampleX,
+        cfg.adaptiveSampleY);
+}
+
 QColor SettingsBackend::adaptivePreviewBg() const {
-    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).background;
+    return previewPaletteFor(m_cfg).background;
 }
 
 QColor SettingsBackend::adaptivePreviewSurface() const {
-    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).surface;
+    return previewPaletteFor(m_cfg).surface;
 }
 
 QColor SettingsBackend::adaptivePreviewAccent() const {
-    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).accent;
+    return previewPaletteFor(m_cfg).accent;
 }
 
 QColor SettingsBackend::adaptivePreviewAccentStrong() const {
-    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).accentStrong;
+    return previewPaletteFor(m_cfg).accentStrong;
 }
 
 QColor SettingsBackend::adaptivePreviewText() const {
-    return paletteFromWallpaper(m_cfg.wallpaperPath, m_cfg.adaptiveThemeTone).textPrimary;
+    return previewPaletteFor(m_cfg).textPrimary;
 }
 
 QString SettingsBackend::resolvedQtPlatformTheme() const {

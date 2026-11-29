@@ -18,6 +18,9 @@ struct ConfigData {
     // Appearance & theming
     QString themeName = QStringLiteral("pine"); // "cream", "pine", or "adaptive"
     QString adaptiveThemeTone = QStringLiteral("auto"); // "auto", "dark", "light"
+    bool adaptiveCustomSample = false;
+    double adaptiveSampleX = 0.5;
+    double adaptiveSampleY = 0.5;
     int gapsInner = 8;
     int gapsOuter = 12;
     int borderWidth = 2;

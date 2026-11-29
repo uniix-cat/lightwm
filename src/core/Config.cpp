@@ -61,6 +61,9 @@ ConfigData ConfigStore::load() {
         cfg.adaptiveThemeTone != QStringLiteral("auto")) {
         cfg.adaptiveThemeTone = QStringLiteral("auto");
     }
+    cfg.adaptiveCustomSample = root.value(QStringLiteral("adaptiveCustomSample")).toBool(cfg.adaptiveCustomSample);
+    cfg.adaptiveSampleX = qBound(0.0, root.value(QStringLiteral("adaptiveSampleX")).toDouble(cfg.adaptiveSampleX), 1.0);
+    cfg.adaptiveSampleY = qBound(0.0, root.value(QStringLiteral("adaptiveSampleY")).toDouble(cfg.adaptiveSampleY), 1.0);
     cfg.gapsInner = root.value(QStringLiteral("gapsInner")).toInt(cfg.gapsInner);
     cfg.gapsOuter = root.value(QStringLiteral("gapsOuter")).toInt(cfg.gapsOuter);
     cfg.borderWidth = root.value(QStringLiteral("borderWidth")).toInt(cfg.borderWidth);
@@ -162,6 +165,9 @@ bool ConfigStore::save(const ConfigData& cfg) {
     QJsonObject root;
     root.insert(QStringLiteral("theme"), cfg.themeName);
     root.insert(QStringLiteral("adaptiveThemeTone"), cfg.adaptiveThemeTone);
+    root.insert(QStringLiteral("adaptiveCustomSample"), cfg.adaptiveCustomSample);
+    root.insert(QStringLiteral("adaptiveSampleX"), qBound(0.0, cfg.adaptiveSampleX, 1.0));
+    root.insert(QStringLiteral("adaptiveSampleY"), qBound(0.0, cfg.adaptiveSampleY, 1.0));
     root.insert(QStringLiteral("gapsInner"), cfg.gapsInner);
     root.insert(QStringLiteral("gapsOuter"), cfg.gapsOuter);
     root.insert(QStringLiteral("borderWidth"), cfg.borderWidth);

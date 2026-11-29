@@ -15,6 +15,9 @@ class SettingsBackend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString themeName READ themeName WRITE setThemeName NOTIFY changed)
     Q_PROPERTY(QString adaptiveThemeTone READ adaptiveThemeTone WRITE setAdaptiveThemeTone NOTIFY changed)
+    Q_PROPERTY(bool adaptiveCustomSample READ adaptiveCustomSample NOTIFY changed)
+    Q_PROPERTY(double adaptiveSampleX READ adaptiveSampleX NOTIFY changed)
+    Q_PROPERTY(double adaptiveSampleY READ adaptiveSampleY NOTIFY changed)
     Q_PROPERTY(QColor adaptivePreviewBg READ adaptivePreviewBg NOTIFY changed)
     Q_PROPERTY(QColor adaptivePreviewSurface READ adaptivePreviewSurface NOTIFY changed)
     Q_PROPERTY(QColor adaptivePreviewAccent READ adaptivePreviewAccent NOTIFY changed)
@@ -76,6 +79,14 @@ public:
 
     QString adaptiveThemeTone() const { return m_cfg.adaptiveThemeTone; }
     void setAdaptiveThemeTone(const QString& v);
+
+    bool adaptiveCustomSample() const { return m_cfg.adaptiveCustomSample; }
+    double adaptiveSampleX() const;
+    double adaptiveSampleY() const;
+
+    Q_INVOKABLE void previewAdaptiveSamplePoint(double x, double y);
+    Q_INVOKABLE void commitAdaptiveSamplePoint(double x, double y);
+    Q_INVOKABLE void resetAdaptiveSamplePoint();
 
     QColor adaptivePreviewBg() const;
     QColor adaptivePreviewSurface() const;
