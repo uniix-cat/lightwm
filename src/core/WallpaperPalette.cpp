@@ -1,4 +1,5 @@
 #include "core/WallpaperPalette.hpp"
+#include "core/Material3Palette.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -357,7 +358,7 @@ WallpaperSeed analyzeThumb(const QImage& img) {
     return seed;
 }
 
-ThemePalette buildPaletteFromSeed(const WallpaperSeed& seed, const QString& adaptiveTone) {
+ThemePalette buildPaletteFromSeed(const WallpaperSeed& seed, const QString& adaptiveTone, const QString& m3Variant) {
     bool isDark = true;
     if (adaptiveTone == QStringLiteral("dark")) {
         isDark = true;
@@ -376,75 +377,13 @@ ThemePalette buildPaletteFromSeed(const WallpaperSeed& seed, const QString& adap
         return fallback;
     }
 
-    double accentHue = 212.0 / 360.0;
-    double accentSat = 0.26;
-    if (seed.accent.isValid() && seed.accent.hslHueF() >= 0.0 && seed.accent.hslSaturationF() >= 0.08) {
-        accentHue = seed.accent.hslHueF();
-        accentSat = seed.accent.hslSaturationF();
-    }
-
-    double bgHue = accentHue;
-    double bgTintScale = 1.0;
-    if (seed.surfaceTint.isValid() && seed.surfaceTint.hslHueF() >= 0.0 && seed.surfaceTint.hslSaturationF() >= 0.05) {
-        bgHue = seed.surfaceTint.hslHueF();
-    } else if (accentSat < 0.14) {
-        bgTintScale = 0.35;
-    }
-
-    auto makeHsl = [](double h, double s, double l) -> QColor {
-        return QColor::fromHslF(
-            std::clamp(h, 0.0, 0.9999),
-            std::clamp(s, 0.0, 1.0),
-            std::clamp(l, 0.0, 1.0));
-    };
-
-    if (isDark) {
-        const double sNeutral = 0.14 * bgTintScale;
-        const double sAcc = std::clamp(accentSat, 0.38, 0.78);
-        const double sAccStrong = std::clamp(accentSat + 0.10, 0.46, 0.88);
-        const QColor accentCol = makeHsl(accentHue, sAcc, 0.44);
-        const QColor accentStrongCol = makeHsl(accentHue, sAccStrong, 0.60);
-
-        return ThemePalette{
-            .id = QStringLiteral("adaptive"),
-            .displayName = QStringLiteral("Adaptive (Dark)"),
-            .isDark = true,
-            .background = makeHsl(bgHue, sNeutral, 0.10),
-            .surface = makeHsl(bgHue, sNeutral, 0.145),
-            .surfaceElevated = makeHsl(bgHue, std::clamp(sNeutral + 0.02, 0.0, 0.20), 0.20),
-            .accent = accentCol,
-            .accentStrong = accentStrongCol,
-            .textPrimary = makeHsl(bgHue, 0.08 * bgTintScale, 0.93),
-            .textSecondary = makeHsl(bgHue, 0.10 * bgTintScale, 0.67),
-            .textOnAccent = contrastTextFor(accentCol),
-            .borderInactive = makeHsl(bgHue, 0.14 * bgTintScale, 0.26),
-            .borderActive = accentStrongCol,
-            .danger = QColor(224, 92, 88),
-        };
-    }
-
-    const double sNeutral = 0.22 * bgTintScale;
-    const double sAcc = std::clamp(accentSat, 0.42, 0.78);
-    const double sAccStrong = std::clamp(accentSat + 0.10, 0.50, 0.88);
-    const QColor accentCol = makeHsl(accentHue, sAcc, 0.52);
-    const QColor accentStrongCol = makeHsl(accentHue, sAccStrong, 0.40);
-
-    return ThemePalette{
-        .id = QStringLiteral("adaptive"),
-        .displayName = QStringLiteral("Adaptive (Light)"),
-        .isDark = false,
-        .background = makeHsl(bgHue, sNeutral, 0.95),
-        .surface = makeHsl(bgHue, sNeutral * 0.92, 0.90),
-        .surfaceElevated = makeHsl(bgHue, sNeutral * 0.82, 0.97),
-        .accent = accentCol,
-        .accentStrong = accentStrongCol,
-        .textPrimary = makeHsl(bgHue, 0.18 * bgTintScale, 0.14),
-        .textSecondary = makeHsl(bgHue, 0.14 * bgTintScale, 0.39),
-        .textOnAccent = contrastTextFor(accentCol),
-        .borderInactive = makeHsl(bgHue, 0.16 * bgTintScale, 0.77),
-        .borderActive = accentStrongCol,
-        .danger = QColor(198, 66, 66),
-    };
+    return generateMaterial3Palette(
+        seed.accent,
+        seed.secondaryAccent,
+        isDark,
+        m3Variant,
+        QStringLiteral("adaptive"),
+        isDark ? QStringLiteral("Adaptive M3 (Dark)") : QStringLiteral("Adaptive M3 (Light)"));
 }
 
 } // namespace
@@ -552,11 +491,12 @@ ThemePalette paletteFromWallpaper(
     const QString& adaptiveTone,
     bool customSample,
     double sampleX,
-    double sampleY) {
+    double sampleY,
+    const QString& m3Variant) {
     const WallpaperSeed seed = customSample
         ? sampleWallpaperPoint(wallpaperPath, sampleX, sampleY)
         : extractWallpaperSeed(wallpaperPath);
-    return buildPaletteFromSeed(seed, adaptiveTone);
+    return buildPaletteFromSeed(seed, adaptiveTone, m3Variant);
 }
 
 QString nearestGnomeAccentName(const QColor& c) {

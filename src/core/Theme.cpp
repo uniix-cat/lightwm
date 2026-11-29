@@ -1,5 +1,6 @@
 #include "core/Theme.hpp"
 #include "core/Config.hpp"
+#include "core/Material3Palette.hpp"
 #include "core/WallpaperPalette.hpp"
 #include <QFontDatabase>
 
@@ -22,7 +23,7 @@ bool palettesEqual(const ThemePalette& a, const ThemePalette& b) {
 ThemePalette paletteForName(const QString& name) {
     if (name == QStringLiteral("cream")) {
         // Light theme: Cream #FFFDD0 (255, 253, 208) + Soft Yellow #FFEC8B (255, 236, 139)
-        return ThemePalette{
+        ThemePalette p{
             .id = QStringLiteral("cream"),
             .displayName = QStringLiteral("Cream & Butter (Light)"),
             .isDark = false,
@@ -38,10 +39,12 @@ ThemePalette paletteForName(const QString& name) {
             .borderActive = QColor(219, 182, 54),
             .danger = QColor(198, 68, 68),
         };
+        populateM3TokensFromBase(p);
+        return p;
     }
 
     // Default dark theme: Slate Gray + Pine Green
-    return ThemePalette{
+    ThemePalette p{
         .id = QStringLiteral("pine"),
         .displayName = QStringLiteral("Slate & Pine (Dark)"),
         .isDark = true,
@@ -57,16 +60,25 @@ ThemePalette paletteForName(const QString& name) {
         .borderActive = QColor(64, 145, 108),
         .danger = QColor(217, 83, 79),
     };
+    populateM3TokensFromBase(p);
+    return p;
 }
 
 ThemePalette paletteForConfig(const ConfigData& cfg) {
     if (cfg.themeName == QStringLiteral("adaptive")) {
+        if (cfg.adaptiveSource == QStringLiteral("pywal")) {
+            const ThemePalette wal = loadPywalPalette(cfg.adaptiveThemeTone, cfg.m3Variant);
+            if (!wal.id.isEmpty()) {
+                return wal;
+            }
+        }
         return paletteFromWallpaper(
             cfg.wallpaperPath,
             cfg.adaptiveThemeTone,
             cfg.adaptiveCustomSample,
             cfg.adaptiveSampleX,
-            cfg.adaptiveSampleY);
+            cfg.adaptiveSampleY,
+            cfg.m3Variant);
     }
     return paletteForName(cfg.themeName);
 }

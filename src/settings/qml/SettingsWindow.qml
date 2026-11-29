@@ -37,10 +37,10 @@ ApplicationWindow {
         Rectangle {
             Layout.preferredWidth: 190
             Layout.fillHeight: true
-            radius: Theme.radius
-            color: Theme.surface
+            radius: Theme.radius + 4
+            color: Theme.surfaceContainerLow
             border.width: 1
-            border.color: Theme.borderInactive
+            border.color: Theme.outlineVariant
 
             ColumnLayout {
                 anchors.fill: parent
@@ -62,9 +62,14 @@ ApplicationWindow {
                         required property int index
                         required property string modelData
                         Layout.fillWidth: true
-                        height: 36
-                        radius: Theme.radius - 2
-                        color: win.currentTab === index ? Theme.accent : "transparent"
+                        height: 38
+                        radius: win.currentTab === index ? 16 : 10
+                        color: win.currentTab === index
+                            ? Theme.primary
+                            : (tabMouse.containsMouse ? Theme.surfaceContainerHigh : "transparent")
+
+                        Behavior on radius { SpringAnimation { spring: 4.5; damping: 0.34 } }
+                        Behavior on color { ColorAnimation { duration: 140 } }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -74,11 +79,13 @@ ApplicationWindow {
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
                             font.weight: win.currentTab === index ? Font.DemiBold : Font.Normal
-                            color: win.currentTab === index ? Theme.textOnAccent : Theme.textPrimary
+                            color: win.currentTab === index ? Theme.onPrimary : Theme.textPrimary
                         }
 
                         MouseArea {
+                            id: tabMouse
                             anchors.fill: parent
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: win.currentTab = index
                         }
@@ -93,10 +100,10 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: Theme.radius
-            color: Theme.surface
+            radius: Theme.radius + 4
+            color: Theme.surfaceContainer
             border.width: 1
-            border.color: Theme.borderInactive
+            border.color: Theme.outlineVariant
 
             StackLayout {
                 anchors.fill: parent
@@ -222,6 +229,100 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text {
+                                    text: "M3 Color Source:"
+                                    font.family: Theme.fontFamily
+                                    color: Theme.textPrimary
+                                    Layout.preferredWidth: 160
+                                }
+                                Repeater {
+                                    model: [
+                                        { id: "native", label: "Native M3 (Wallpaper)" },
+                                        { id: "pywal", label: Settings.pywalAvailable ? "Pywal (~/.cache/wal)" : "Pywal (No cache)" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isCurrent: Settings.adaptiveSource === modelData.id
+                                        width: srcText.implicitWidth + 18
+                                        height: 28
+                                        radius: isCurrent ? 14 : 8
+                                        color: isCurrent ? Theme.primaryContainer : Theme.surfaceContainerHigh
+                                        border.width: 1
+                                        border.color: isCurrent ? Theme.primary : Theme.outlineVariant
+                                        Behavior on radius { SpringAnimation { spring: 4.5; damping: 0.34 } }
+
+                                        Text {
+                                            id: srcText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                                            color: isCurrent ? Theme.onPrimaryContainer : Theme.textPrimary
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Settings.adaptiveSource = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text {
+                                    text: "M3 Variant:"
+                                    font.family: Theme.fontFamily
+                                    color: Theme.textPrimary
+                                    Layout.preferredWidth: 160
+                                }
+                                Repeater {
+                                    model: [
+                                        { id: "expressive", label: "Expressive" },
+                                        { id: "tonal_spot", label: "Tonal Spot" },
+                                        { id: "fidelity", label: "Fidelity" },
+                                        { id: "monochrome", label: "Mono" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isCurrent: Settings.m3Variant === modelData.id
+                                        width: varText.implicitWidth + 16
+                                        height: 28
+                                        radius: isCurrent ? 14 : 8
+                                        color: isCurrent ? Theme.secondaryContainer : Theme.surfaceContainerHigh
+                                        border.width: 1
+                                        border.color: isCurrent ? Theme.secondary : Theme.outlineVariant
+                                        Behavior on radius { SpringAnimation { spring: 4.5; damping: 0.34 } }
+
+                                        Text {
+                                            id: varText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                                            color: isCurrent ? Theme.onSecondaryContainer : Theme.textPrimary
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Settings.m3Variant = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            CheckBox {
+                                text: "Export Pywal & Live Terminal Colors (~/.cache/wal)"
+                                checked: Settings.pywalExportEnabled
+                                onToggled: Settings.pywalExportEnabled = checked
                             }
 
                             RowLayout {

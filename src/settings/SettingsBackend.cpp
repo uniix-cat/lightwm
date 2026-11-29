@@ -1,5 +1,6 @@
 #include "settings/SettingsBackend.hpp"
 #include "core/IpcProtocol.hpp"
+#include "core/Material3Palette.hpp"
 #include "core/Theme.hpp"
 #include "core/ToolkitTheme.hpp"
 #include "core/WallpaperPalette.hpp"
@@ -143,6 +144,38 @@ void SettingsBackend::setAdaptiveThemeTone(const QString& v) {
     applyAndSave();
 }
 
+void SettingsBackend::setAdaptiveSource(const QString& v) {
+    m_cfg.adaptiveSource = (v == QStringLiteral("pywal")) ? QStringLiteral("pywal") : QStringLiteral("native");
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+void SettingsBackend::setM3Variant(const QString& v) {
+    if (v == QStringLiteral("expressive") || v == QStringLiteral("tonal_spot") ||
+        v == QStringLiteral("fidelity") || v == QStringLiteral("monochrome")) {
+        m_cfg.m3Variant = v;
+    }
+    if (m_cfg.themeName == QStringLiteral("adaptive")) {
+        m_cfg.colorScheme = effectiveColorScheme(m_cfg);
+        applyToolkitAndSave();
+        return;
+    }
+    applyAndSave();
+}
+
+void SettingsBackend::setPywalExportEnabled(bool v) {
+    m_cfg.pywalExportEnabled = v;
+    applyToolkitAndSave();
+}
+
+bool SettingsBackend::pywalAvailable() const {
+    return pywalCacheAvailable();
+}
+
 void SettingsBackend::setWallpaperPath(const QString& v) {
     if (m_cfg.wallpaperPath != v) {
         m_cfg.adaptiveCustomSample = false;
@@ -202,12 +235,19 @@ void SettingsBackend::resetAdaptiveSamplePoint() {
 }
 
 static ThemePalette previewPaletteFor(const ConfigData& cfg) {
+    if (cfg.adaptiveSource == QStringLiteral("pywal")) {
+        const ThemePalette wal = loadPywalPalette(cfg.adaptiveThemeTone, cfg.m3Variant);
+        if (!wal.id.isEmpty()) {
+            return wal;
+        }
+    }
     return paletteFromWallpaper(
         cfg.wallpaperPath,
         cfg.adaptiveThemeTone,
         cfg.adaptiveCustomSample,
         cfg.adaptiveSampleX,
-        cfg.adaptiveSampleY);
+        cfg.adaptiveSampleY,
+        cfg.m3Variant);
 }
 
 QColor SettingsBackend::adaptivePreviewBg() const {

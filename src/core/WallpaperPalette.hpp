@@ -31,7 +31,8 @@ ThemePalette paletteFromWallpaper(
     const QString& adaptiveTone,
     bool customSample = false,
     double sampleX = 0.5,
-    double sampleY = 0.5);
+    double sampleY = 0.5,
+    const QString& m3Variant = QStringLiteral("expressive"));
 
 // Maps an arbitrary accent color to the closest org.gnome.desktop.interface accent-color enum name.
 QString nearestGnomeAccentName(const QColor& c);

@@ -5,6 +5,8 @@ add_library(lightwm_core STATIC
     Theme.cpp
     WallpaperPalette.hpp
     WallpaperPalette.cpp
+    Material3Palette.hpp
+    Material3Palette.cpp
     ToolkitTheme.hpp
     ToolkitTheme.cpp
     IpcProtocol.hpp

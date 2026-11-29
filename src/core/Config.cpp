@@ -61,6 +61,14 @@ ConfigData ConfigStore::load() {
         cfg.adaptiveThemeTone != QStringLiteral("auto")) {
         cfg.adaptiveThemeTone = QStringLiteral("auto");
     }
+    const QString src = root.value(QStringLiteral("adaptiveSource")).toString(cfg.adaptiveSource).trimmed();
+    cfg.adaptiveSource = (src == QStringLiteral("pywal")) ? QStringLiteral("pywal") : QStringLiteral("native");
+    const QString var = root.value(QStringLiteral("m3Variant")).toString(cfg.m3Variant).trimmed();
+    if (var == QStringLiteral("expressive") || var == QStringLiteral("tonal_spot") ||
+        var == QStringLiteral("fidelity") || var == QStringLiteral("monochrome")) {
+        cfg.m3Variant = var;
+    }
+    cfg.pywalExportEnabled = root.value(QStringLiteral("pywalExportEnabled")).toBool(cfg.pywalExportEnabled);
     cfg.adaptiveCustomSample = root.value(QStringLiteral("adaptiveCustomSample")).toBool(cfg.adaptiveCustomSample);
     cfg.adaptiveSampleX = qBound(0.0, root.value(QStringLiteral("adaptiveSampleX")).toDouble(cfg.adaptiveSampleX), 1.0);
     cfg.adaptiveSampleY = qBound(0.0, root.value(QStringLiteral("adaptiveSampleY")).toDouble(cfg.adaptiveSampleY), 1.0);
@@ -171,6 +179,9 @@ bool ConfigStore::save(const ConfigData& cfg) {
     QJsonObject root;
     root.insert(QStringLiteral("theme"), cfg.themeName);
     root.insert(QStringLiteral("adaptiveThemeTone"), cfg.adaptiveThemeTone);
+    root.insert(QStringLiteral("adaptiveSource"), cfg.adaptiveSource);
+    root.insert(QStringLiteral("m3Variant"), cfg.m3Variant);
+    root.insert(QStringLiteral("pywalExportEnabled"), cfg.pywalExportEnabled);
     root.insert(QStringLiteral("adaptiveCustomSample"), cfg.adaptiveCustomSample);
     root.insert(QStringLiteral("adaptiveSampleX"), qBound(0.0, cfg.adaptiveSampleX, 1.0));
     root.insert(QStringLiteral("adaptiveSampleY"), qBound(0.0, cfg.adaptiveSampleY, 1.0));

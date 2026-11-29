@@ -11,12 +11,14 @@ Row {
             readonly property bool isActive: Wm.activeWorkspace === ws
             readonly property bool isOccupied: index < Wm.occupiedWorkspaces.length ? Wm.occupiedWorkspaces[index] : false
 
-            width: 22
+            width: isActive ? 26 : 22
             height: 20
-            radius: 5
-            color: isActive ? Theme.accent : (wsMouse.containsMouse ? Theme.surfaceElevated : "transparent")
+            radius: isActive ? 9 : 5
+            color: isActive ? Theme.primary : (wsMouse.containsMouse ? Theme.surfaceContainerHighest : "transparent")
             border.width: 0
 
+            Behavior on width { SpringAnimation { spring: 5.5; damping: 0.36 } }
+            Behavior on radius { SpringAnimation { spring: 5.5; damping: 0.36 } }
             Behavior on color { ColorAnimation { duration: 120 } }
 
             Text {
@@ -26,7 +28,7 @@ Row {
                 font.pixelSize: 11
                 font.weight: isActive ? Font.Bold : (isOccupied ? Font.Medium : Font.Normal)
                 color: {
-                    if (isActive) return Theme.textOnAccent
+                    if (isActive) return Theme.onPrimary
                     if (isOccupied) return Theme.textPrimary
                     return Qt.rgba(Theme.textSecondary.r, Theme.textSecondary.g, Theme.textSecondary.b, 0.72)
                 }

@@ -15,6 +15,10 @@ class SettingsBackend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString themeName READ themeName WRITE setThemeName NOTIFY changed)
     Q_PROPERTY(QString adaptiveThemeTone READ adaptiveThemeTone WRITE setAdaptiveThemeTone NOTIFY changed)
+    Q_PROPERTY(QString adaptiveSource READ adaptiveSource WRITE setAdaptiveSource NOTIFY changed)
+    Q_PROPERTY(QString m3Variant READ m3Variant WRITE setM3Variant NOTIFY changed)
+    Q_PROPERTY(bool pywalExportEnabled READ pywalExportEnabled WRITE setPywalExportEnabled NOTIFY changed)
+    Q_PROPERTY(bool pywalAvailable READ pywalAvailable NOTIFY changed)
     Q_PROPERTY(bool adaptiveCustomSample READ adaptiveCustomSample NOTIFY changed)
     Q_PROPERTY(double adaptiveSampleX READ adaptiveSampleX NOTIFY changed)
     Q_PROPERTY(double adaptiveSampleY READ adaptiveSampleY NOTIFY changed)
@@ -84,6 +88,17 @@ public:
 
     QString adaptiveThemeTone() const { return m_cfg.adaptiveThemeTone; }
     void setAdaptiveThemeTone(const QString& v);
+
+    QString adaptiveSource() const { return m_cfg.adaptiveSource; }
+    void setAdaptiveSource(const QString& v);
+
+    QString m3Variant() const { return m_cfg.m3Variant; }
+    void setM3Variant(const QString& v);
+
+    bool pywalExportEnabled() const { return m_cfg.pywalExportEnabled; }
+    void setPywalExportEnabled(bool v);
+
+    bool pywalAvailable() const;
 
     bool adaptiveCustomSample() const { return m_cfg.adaptiveCustomSample; }
     double adaptiveSampleX() const;

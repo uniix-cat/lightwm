@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <array>
 #include <cstdint>
 
 namespace lightwm {
@@ -34,6 +35,28 @@ struct ThemePalette {
     QColor borderInactive;
     QColor borderActive;
     QColor danger;
+
+    // Material 3 Expressive tonal roles
+    QColor primaryContainer;
+    QColor onPrimaryContainer;
+    QColor secondary;
+    QColor onSecondary;
+    QColor secondaryContainer;
+    QColor onSecondaryContainer;
+    QColor tertiary;
+    QColor onTertiary;
+    QColor tertiaryContainer;
+    QColor onTertiaryContainer;
+    QColor surfaceContainerLowest;
+    QColor surfaceContainerLow;
+    QColor surfaceContainer;
+    QColor surfaceContainerHigh;
+    QColor surfaceContainerHighest;
+    QColor outline;
+    QColor outlineVariant;
+    QColor errorContainer;
+    QColor onErrorContainer;
+    std::array<QColor, 16> terminalColors{};
 };
 
 ThemePalette paletteForName(const QString& name);
@@ -58,6 +81,29 @@ class Theme : public QObject {
     Q_PROPERTY(QColor borderInactive READ borderInactive NOTIFY changed)
     Q_PROPERTY(QColor borderActive READ borderActive NOTIFY changed)
     Q_PROPERTY(QColor danger READ danger NOTIFY changed)
+
+    // Material 3 Expressive roles for QML
+    Q_PROPERTY(QColor primary READ accent NOTIFY changed)
+    Q_PROPERTY(QColor onPrimary READ textOnAccent NOTIFY changed)
+    Q_PROPERTY(QColor primaryContainer READ primaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor onPrimaryContainer READ onPrimaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor secondary READ secondary NOTIFY changed)
+    Q_PROPERTY(QColor onSecondary READ onSecondary NOTIFY changed)
+    Q_PROPERTY(QColor secondaryContainer READ secondaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor onSecondaryContainer READ onSecondaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor tertiary READ tertiary NOTIFY changed)
+    Q_PROPERTY(QColor onTertiary READ onTertiary NOTIFY changed)
+    Q_PROPERTY(QColor tertiaryContainer READ tertiaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor onTertiaryContainer READ onTertiaryContainer NOTIFY changed)
+    Q_PROPERTY(QColor surfaceContainerLowest READ surfaceContainerLowest NOTIFY changed)
+    Q_PROPERTY(QColor surfaceContainerLow READ surfaceContainerLow NOTIFY changed)
+    Q_PROPERTY(QColor surfaceContainer READ surfaceContainer NOTIFY changed)
+    Q_PROPERTY(QColor surfaceContainerHigh READ surfaceContainerHigh NOTIFY changed)
+    Q_PROPERTY(QColor surfaceContainerHighest READ surfaceContainerHighest NOTIFY changed)
+    Q_PROPERTY(QColor outline READ outline NOTIFY changed)
+    Q_PROPERTY(QColor outlineVariant READ outlineVariant NOTIFY changed)
+    Q_PROPERTY(QColor errorContainer READ errorContainer NOTIFY changed)
+    Q_PROPERTY(QColor onErrorContainer READ onErrorContainer NOTIFY changed)
 
     Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY changed)
     Q_PROPERTY(int gapsInner READ gapsInner WRITE setGapsInner NOTIFY changed)
@@ -91,6 +137,26 @@ public:
     QColor borderInactive() const { return m_palette.borderInactive; }
     QColor borderActive() const { return m_palette.borderActive; }
     QColor danger() const { return m_palette.danger; }
+
+    QColor primaryContainer() const { return m_palette.primaryContainer; }
+    QColor onPrimaryContainer() const { return m_palette.onPrimaryContainer; }
+    QColor secondary() const { return m_palette.secondary; }
+    QColor onSecondary() const { return m_palette.onSecondary; }
+    QColor secondaryContainer() const { return m_palette.secondaryContainer; }
+    QColor onSecondaryContainer() const { return m_palette.onSecondaryContainer; }
+    QColor tertiary() const { return m_palette.tertiary; }
+    QColor onTertiary() const { return m_palette.onTertiary; }
+    QColor tertiaryContainer() const { return m_palette.tertiaryContainer; }
+    QColor onTertiaryContainer() const { return m_palette.onTertiaryContainer; }
+    QColor surfaceContainerLowest() const { return m_palette.surfaceContainerLowest; }
+    QColor surfaceContainerLow() const { return m_palette.surfaceContainerLow; }
+    QColor surfaceContainer() const { return m_palette.surfaceContainer; }
+    QColor surfaceContainerHigh() const { return m_palette.surfaceContainerHigh; }
+    QColor surfaceContainerHighest() const { return m_palette.surfaceContainerHighest; }
+    QColor outline() const { return m_palette.outline; }
+    QColor outlineVariant() const { return m_palette.outlineVariant; }
+    QColor errorContainer() const { return m_palette.errorContainer; }
+    QColor onErrorContainer() const { return m_palette.onErrorContainer; }
 
     int radius() const { return m_radius; }
     void setRadius(int radius);

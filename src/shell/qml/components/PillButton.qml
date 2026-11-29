@@ -10,15 +10,18 @@ Rectangle {
     signal clicked()
 
     implicitWidth: contentRow.implicitWidth + 18
-    implicitHeight: 28
-    radius: Math.min(Theme.radius, height / 2)
+    implicitHeight: 30
+    radius: mouse.pressed ? 8 : (active ? 15 : Math.min(Theme.radius, 12))
     color: {
         if (danger) return mouse.pressed ? Qt.darker(Theme.danger, 1.15) : Theme.danger
-        if (active) return mouse.containsMouse ? Theme.accentStrong : Theme.accent
-        return mouse.containsMouse ? Theme.surfaceElevated : Theme.surface
+        if (active) return mouse.containsMouse ? Theme.accentStrong : Theme.primary
+        return mouse.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
     }
     border.width: 1
-    border.color: active ? Theme.accentStrong : Theme.borderInactive
+    border.color: active ? Theme.primary : Theme.outlineVariant
+
+    Behavior on radius { SpringAnimation { spring: 5.0; damping: 0.34 } }
+    Behavior on color { ColorAnimation { duration: 130 } }
 
     RowLayout {
         id: contentRow
@@ -30,7 +33,7 @@ Rectangle {
             text: root.iconGlyph
             font.family: Theme.iconFontFamily
             font.pixelSize: 13
-            color: (root.active || root.danger) ? Theme.textOnAccent : Theme.textPrimary
+            color: (root.active || root.danger) ? Theme.onPrimary : Theme.textPrimary
         }
 
         Text {
@@ -39,7 +42,7 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: 12
             font.weight: root.active ? Font.DemiBold : Font.Normal
-            color: (root.active || root.danger) ? Theme.textOnAccent : Theme.textPrimary
+            color: (root.active || root.danger) ? Theme.onPrimary : Theme.textPrimary
         }
     }
 

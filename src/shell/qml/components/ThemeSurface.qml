@@ -14,15 +14,15 @@ Rectangle {
     readonly property bool hasLiveBackdrop: Backdrop.revision >= 0 && backdropScreenName.length > 0 && Backdrop.hasFrame(backdropScreenName)
     readonly property bool blurActive: glass && Theme.blurEnabled && Theme.blurStrength > 0
                                        && (hasLiveBackdrop || useWallpaperBackdrop)
-    readonly property color baseColor: elevated ? Theme.surfaceElevated : Theme.surface
+    readonly property color baseColor: elevated ? Theme.surfaceContainerHigh : Theme.surfaceContainer
     readonly property color effectiveFill: (glass && Theme.blurEnabled)
         ? Qt.rgba(baseColor.r, baseColor.g, baseColor.b, Theme.glassOpacity)
         : baseColor
 
     color: blurActive ? "transparent" : effectiveFill
-    radius: Theme.radius
+    radius: Theme.radius + 4
     border.width: 1
-    border.color: Theme.borderInactive
+    border.color: Theme.outlineVariant
 
     Rectangle {
         id: maskRect

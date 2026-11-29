@@ -38,7 +38,7 @@ Window {
         radius: Theme.barFloating ? Math.min(Theme.radius, 12) : 0
         color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.95)
         border.width: Theme.barFloating ? 1 : 0
-        border.color: Theme.borderInactive
+        border.color: Theme.outlineVariant
 
         // Subtle 1px bottom border matching SettingsWindow borders (docked mode)
         Rectangle {
@@ -47,7 +47,7 @@ Window {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 1
-            color: Theme.borderInactive
+            color: Theme.outlineVariant
         }
 
         // Left zone: Apps launcher + Workspaces 1-9
@@ -60,9 +60,9 @@ Window {
             height: barWin.zoneHeight
             implicitWidth: leftRow.implicitWidth + 8
             radius: barWin.zoneRadius
-            color: Theme.surface
+            color: Theme.surfaceContainer
             border.width: 1
-            border.color: Theme.borderInactive
+            border.color: Theme.outlineVariant
 
             RowLayout {
                 id: leftRow
@@ -149,9 +149,9 @@ Window {
             height: barWin.zoneHeight
             implicitWidth: rightRow.implicitWidth + 16
             radius: barWin.zoneRadius
-            color: Theme.surface
+            color: Theme.surfaceContainer
             border.width: 1
-            border.color: Theme.borderInactive
+            border.color: Theme.outlineVariant
 
             RowLayout {
                 id: rightRow

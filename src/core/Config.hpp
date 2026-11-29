@@ -18,6 +18,9 @@ struct ConfigData {
     // Appearance & theming
     QString themeName = QStringLiteral("pine"); // "cream", "pine", or "adaptive"
     QString adaptiveThemeTone = QStringLiteral("auto"); // "auto", "dark", "light"
+    QString adaptiveSource = QStringLiteral("native");  // "native" (M3 OKLCh) or "pywal" (~/.cache/wal/colors.json)
+    QString m3Variant = QStringLiteral("expressive");   // "expressive", "tonal_spot", "fidelity", "monochrome"
+    bool pywalExportEnabled = true;                     // export active palette to ~/.cache/wal/* + live PTY OSC
     bool adaptiveCustomSample = false;
     double adaptiveSampleX = 0.5;
     double adaptiveSampleY = 0.5;
