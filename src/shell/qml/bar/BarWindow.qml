@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.layershell 1.0 as LayerShell
-import "../components"
 
 Window {
     id: barWin
@@ -11,63 +10,163 @@ Window {
     signal requestScreenshot()
     signal requestLock()
 
+    readonly property int zoneHeight: 26
+    readonly property int zoneRadius: 7
+
     screen: targetScreen
     visible: false
     color: "transparent"
     width: targetScreen ? targetScreen.width : 1280
-    height: Theme.barHeight + 12
+    height: Theme.barHeight
 
     LayerShell.Window.screen: targetScreen
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
     LayerShell.Window.layer: LayerShell.Window.LayerTop
-    LayerShell.Window.exclusionZone: Theme.barHeight + 8
+    LayerShell.Window.exclusionZone: Theme.barHeight
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.scope: "lightwm-bar"
 
     Component.onCompleted: visible = true
 
-    ThemeSurface {
+    Rectangle {
+        id: barRoot
         anchors.fill: parent
-        anchors.topMargin: 6
-        anchors.bottomMargin: 2
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
-        radius: Theme.radius
-        useWallpaperBackdrop: true
-        screenWidth: barWin.width
-        screenHeight: barWin.targetScreen ? barWin.targetScreen.height : 1080
-        backdropRect: Qt.rect(12, 6, barWin.width - 24, barWin.height - 8)
+        color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.95)
 
-        RowLayout {
-            anchors.fill: parent
+        // Subtle 1px bottom border matching SettingsWindow borders
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Theme.borderInactive
+        }
+
+        // Left zone: Apps launcher + Workspaces 1-9
+        Rectangle {
+            id: leftZone
+            anchors.left: parent.left
             anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -0.5
+            height: barWin.zoneHeight
+            implicitWidth: leftRow.implicitWidth + 8
+            radius: barWin.zoneRadius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.borderInactive
+
+            RowLayout {
+                id: leftRow
+                anchors.centerIn: parent
+                spacing: 6
+
+                Rectangle {
+                    id: appsBtn
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: appsRow.implicitWidth + 12
+                    height: 20
+                    radius: 5
+                    color: appsMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+                    RowLayout {
+                        id: appsRow
+                        anchors.centerIn: parent
+                        spacing: 5
+
+                        Text {
+                            Layout.alignment: Qt.AlignVCenter
+                            text: String.fromCodePoint(0xF003B)
+                            font.family: Theme.iconFontFamily
+                            font.pixelSize: 13
+                            color: Theme.accentStrong
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Apps"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: appsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: barWin.toggleLauncher()
+                    }
+                }
+
+                Rectangle {
+                    Layout.alignment: Qt.AlignVCenter
+                    width: 1
+                    height: 14
+                    color: Theme.borderInactive
+                }
+
+                WorkspacesWidget {
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+        }
+
+        // Center zone: Active window title (clean, no background noise)
+        Text {
+            id: titleText
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -0.5
+            width: Math.min(implicitWidth, Math.max(0, barRoot.width - leftZone.width - rightZone.width - 48))
+            visible: width > 24
+            text: Wm.activeTitle.length > 0 ? Wm.activeTitle : "LightWM"
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            font.family: Theme.fontFamily
+            font.pixelSize: 12
+            font.weight: Font.Medium
+            color: Wm.activeTitle.length > 0 ? Theme.textPrimary : Theme.textSecondary
+        }
+
+        // Right zone: Unified system tray + status capsule
+        Rectangle {
+            id: rightZone
+            anchors.right: parent.right
             anchors.rightMargin: 10
-            spacing: 10
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -0.5
+            height: barWin.zoneHeight
+            implicitWidth: rightRow.implicitWidth + 16
+            radius: barWin.zoneRadius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.borderInactive
 
-            PillButton {
-                iconGlyph: String.fromCodePoint(0xF003B)
-                text: "Apps"
-                onClicked: barWin.toggleLauncher()
-            }
+            RowLayout {
+                id: rightRow
+                anchors.centerIn: parent
+                spacing: 8
 
-            WorkspacesWidget {}
+                TrayWidget {
+                    Layout.alignment: Qt.AlignVCenter
+                }
 
-            Text {
-                Layout.fillWidth: true
-                text: Wm.activeTitle.length > 0 ? Wm.activeTitle : "LightWM"
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                font.family: Theme.fontFamily
-                font.pixelSize: 12
-                color: Theme.textSecondary
-            }
+                Rectangle {
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: Tray.items.length > 0
+                    width: 1
+                    height: 14
+                    color: Theme.borderInactive
+                }
 
-            TrayWidget {}
-
-            StatusCluster {
-                onControlCenterClicked: barWin.toggleControlCenter()
-                onScreenshotClicked: barWin.requestScreenshot()
-                onLockClicked: barWin.requestLock()
+                StatusCluster {
+                    Layout.alignment: Qt.AlignVCenter
+                    onControlCenterClicked: barWin.toggleControlCenter()
+                    onLockClicked: barWin.requestLock()
+                }
             }
         }
     }

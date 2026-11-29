@@ -1,62 +1,100 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
-import "../components"
 
 RowLayout {
     id: root
     signal controlCenterClicked()
-    signal screenshotClicked()
     signal lockClicked()
 
-    spacing: 6
+    spacing: 10
 
-    PillButton {
-        text: Wm.isFloating ? "FLT" : "TILE"
-        active: Wm.isFloating
-        onClicked: Wm.toggleFloat()
-    }
+    // Keyboard layout
+    RowLayout {
+        Layout.alignment: Qt.AlignVCenter
+        spacing: 4
 
-    PillButton {
-        iconGlyph: String.fromCodePoint(0xF030C)
-        text: Wm.keyboardLayout.slice(0, 2).toUpperCase()
-    }
-
-    PillButton {
-        iconGlyph: String.fromCodePoint(0xF0100)
-        onClicked: root.screenshotClicked()
-    }
-
-    // Brightness indicator (scroll wheel adjusts brightness)
-    Item {
-        visible: Brightness.available
-        implicitWidth: brightPill.implicitWidth
-        implicitHeight: brightPill.implicitHeight
-
-        PillButton {
-            id: brightPill
-            iconGlyph: String.fromCodePoint(0xF00DF)
-            text: Brightness.brightness + "%"
-            onClicked: root.controlCenterClicked()
+        Text {
+            Layout.alignment: Qt.AlignVCenter
+            text: String.fromCodePoint(0xF030C)
+            font.family: Theme.iconFontFamily
+            font.pixelSize: 13
+            color: Theme.textSecondary
         }
 
-        WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: (event) => {
-                Brightness.stepBrightness(event.angleDelta.y > 0 ? 5 : -5)
+        Text {
+            Layout.alignment: Qt.AlignVCenter
+            text: Wm.keyboardLayout.slice(0, 2).toUpperCase()
+            font.family: Theme.iconFontFamily
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            color: Theme.textPrimary
+        }
+    }
+
+    // Tiling mode (click toggles float)
+    Rectangle {
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: tileText.implicitWidth + 8
+        height: 20
+        radius: 5
+        color: tileMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+        Text {
+            id: tileText
+            anchors.centerIn: parent
+            text: Wm.isFloating ? "FLT" : "TILE"
+            font.family: Theme.iconFontFamily
+            font.pixelSize: 11
+            font.weight: Wm.isFloating ? Font.DemiBold : Font.Medium
+            color: Wm.isFloating ? Theme.accentStrong : Theme.textSecondary
+        }
+
+        MouseArea {
+            id: tileMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: Wm.toggleFloat()
+        }
+    }
+
+    // Volume (click toggles mute, scroll wheel adjusts volume)
+    Rectangle {
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: volRow.implicitWidth + 6
+        height: 20
+        radius: 5
+        color: volMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+        RowLayout {
+            id: volRow
+            anchors.centerIn: parent
+            spacing: 4
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: Audio.muted ? String.fromCodePoint(0xF0581) : String.fromCodePoint(0xF057E)
+                font.family: Theme.iconFontFamily
+                font.pixelSize: 13
+                color: Audio.muted ? Theme.textSecondary : Theme.textPrimary
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: Audio.muted ? "Mute" : (Audio.volume + "%")
+                font.family: Theme.iconFontFamily
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                color: Audio.muted ? Theme.textSecondary : Theme.textPrimary
             }
         }
-    }
 
-    // Volume indicator (click toggles mute, scroll wheel adjusts volume)
-    Item {
-        implicitWidth: volPill.implicitWidth
-        implicitHeight: volPill.implicitHeight
-
-        PillButton {
-            id: volPill
-            iconGlyph: Audio.muted ? String.fromCodePoint(0xF0581) : String.fromCodePoint(0xF057E)
-            text: Audio.muted ? "Mute" : (Audio.volume + "%")
-            active: Audio.muted
+        MouseArea {
+            id: volMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
             onClicked: Audio.toggleMute()
         }
 
@@ -68,32 +106,130 @@ RowLayout {
         }
     }
 
-    // Battery indicator (shown when battery is present)
-    PillButton {
+    // Battery (shown when battery is present)
+    Rectangle {
         visible: Battery.available
-        iconGlyph: Battery.charging ? String.fromCodePoint(0xF0084) : String.fromCodePoint(0xF0079)
-        text: Battery.percentage + "%"
-        danger: !Battery.charging && Battery.percentage <= 15
-        onClicked: root.controlCenterClicked()
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: batRow.implicitWidth + 6
+        height: 20
+        radius: 5
+        color: batMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+        readonly property bool isLow: !Battery.charging && Battery.percentage <= 15
+
+        RowLayout {
+            id: batRow
+            anchors.centerIn: parent
+            spacing: 4
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: Battery.charging ? String.fromCodePoint(0xF0084) : String.fromCodePoint(0xF0079)
+                font.family: Theme.iconFontFamily
+                font.pixelSize: 13
+                color: parent.parent.isLow ? Theme.danger : (Battery.charging ? Theme.accentStrong : Theme.textPrimary)
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: Battery.percentage + "%"
+                font.family: Theme.iconFontFamily
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                color: parent.parent.isLow ? Theme.danger : Theme.textPrimary
+            }
+        }
+
+        MouseArea {
+            id: batMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.controlCenterClicked()
+        }
     }
 
-    // Wi-Fi + Quick Settings trigger
-    PillButton {
-        iconGlyph: Network.wifiEnabled ? String.fromCodePoint(0xF05A9) : String.fromCodePoint(0xF05AA)
-        text: Network.activeSsid.length > 0 ? Network.activeSsid : (Network.wifiEnabled ? "Wi-Fi" : "Off")
-        active: Network.activeSsid.length > 0
-        onClicked: root.controlCenterClicked()
+    // Wi-Fi (icon only in bar; SSID shown in tooltip on hover)
+    Rectangle {
+        Layout.alignment: Qt.AlignVCenter
+        width: 22
+        height: 20
+        radius: 5
+        color: wifiMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+        Text {
+            anchors.centerIn: parent
+            text: Network.wifiEnabled ? String.fromCodePoint(0xF05A9) : String.fromCodePoint(0xF05AA)
+            font.family: Theme.iconFontFamily
+            font.pixelSize: 13
+            color: Network.activeSsid.length > 0 ? Theme.textPrimary : Theme.textSecondary
+        }
+
+        MouseArea {
+            id: wifiMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.controlCenterClicked()
+        }
+
+        ToolTip {
+            id: wifiTip
+            visible: wifiMouse.containsMouse
+            delay: 350
+            popupType: Popup.Window
+            text: Network.activeSsid.length > 0
+                ? Network.activeSsid
+                : (Network.wifiEnabled ? "Wi-Fi: Not connected" : "Wi-Fi: Off")
+
+            contentItem: Text {
+                text: wifiTip.text
+                font.family: Theme.fontFamily
+                font.pixelSize: 11
+                color: Theme.textPrimary
+            }
+
+            background: Rectangle {
+                radius: 6
+                color: Theme.surfaceElevated
+                border.width: 1
+                border.color: Theme.borderInactive
+            }
+        }
     }
 
-    PillButton {
-        iconGlyph: String.fromCodePoint(0xF0493)
-        onClicked: Launcher.launch("lightwm-settings")
+    Rectangle {
+        Layout.alignment: Qt.AlignVCenter
+        width: 1
+        height: 12
+        color: Theme.borderInactive
     }
 
-    PillButton {
-        iconGlyph: String.fromCodePoint(0xF0150)
-        text: Qt.formatDateTime(clockTimer.now, "HH:mm")
-        onClicked: root.lockClicked()
+    // Clock (monospace tabular digits, click locks screen)
+    Rectangle {
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: clockText.implicitWidth + 6
+        height: 20
+        radius: 5
+        color: clockMouse.containsMouse ? Theme.surfaceElevated : "transparent"
+
+        Text {
+            id: clockText
+            anchors.centerIn: parent
+            text: Qt.formatDateTime(clockTimer.now, "HH:mm")
+            font.family: Theme.iconFontFamily
+            font.pixelSize: 12
+            font.weight: Font.DemiBold
+            color: Theme.textPrimary
+        }
+
+        MouseArea {
+            id: clockMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.lockClicked()
+        }
     }
 
     Timer {

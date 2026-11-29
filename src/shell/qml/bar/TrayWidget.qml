@@ -2,16 +2,17 @@ import QtQuick
 import QtQuick.Layouts
 
 RowLayout {
-    spacing: 6
+    spacing: 4
     visible: Tray.items.length > 0
 
     Repeater {
         model: Tray.items
         delegate: Rectangle {
             required property var modelData
-            width: 24
-            height: 24
-            radius: 6
+            Layout.alignment: Qt.AlignVCenter
+            width: 20
+            height: 20
+            radius: 5
             color: mouse.containsMouse ? Theme.surfaceElevated : "transparent"
 
             Text {
@@ -19,6 +20,7 @@ RowLayout {
                 text: modelData.title.slice(0, 2).toUpperCase()
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
+                font.weight: Font.Medium
                 color: Theme.textPrimary
             }
 
