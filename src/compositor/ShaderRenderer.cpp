@@ -46,6 +46,7 @@ uniform sampler2D uSceneTex;
 uniform vec2 uClipSize;
 uniform float uRadius;
 uniform float uOpacity;
+uniform float uAnimAlpha;
 uniform float uForceOpaque;
 uniform float uTime;
 uniform float uEffectStrength;
@@ -73,7 +74,7 @@ void main() {
         vec4 bg = texture2D(uBlurTex, clamp(vScreenUv, 0.001, 0.999));
         fg = vec4(fg.rgb + bg.rgb * (1.0 - fg.a), 1.0);
     }
-    gl_FragColor = fg * mask;
+    gl_FragColor = fg * (mask * uAnimAlpha);
 }
 )";
 
@@ -196,6 +197,7 @@ struct WindowBufferVisitCtx {
     float clipH = 0.0f;
     float radiusPx = 0.0f;
     float opacity = 1.0f;
+    float animAlpha = 1.0f;
     bool hasBackdrop = false;
     GLuint blurTex = 0;
     GLuint sceneTex = 0;
@@ -398,6 +400,7 @@ bool ShaderRenderer::linkProgram(GlProgram& prog, const std::string& vertSrc, co
     prog.uClipSize = glGetUniformLocation(program, "uClipSize");
     prog.uRadius = glGetUniformLocation(program, "uRadius");
     prog.uOpacity = glGetUniformLocation(program, "uOpacity");
+    prog.uAnimAlpha = glGetUniformLocation(program, "uAnimAlpha");
     prog.uForceOpaque = glGetUniformLocation(program, "uForceOpaque");
     prog.uTime = glGetUniformLocation(program, "uTime");
     prog.uEffectStrength = glGetUniformLocation(program, "uEffectStrength");
@@ -481,6 +484,7 @@ void ShaderRenderer::drawSurfaceQuad(
     float clipH,
     float radiusPx,
     float opacity,
+    float animAlpha,
     bool forceOpaque,
     bool hasBackdrop,
     GLuint blurTex,
@@ -497,6 +501,7 @@ void ShaderRenderer::drawSurfaceQuad(
     glUniform2f(prog.uClipSize, clipW, clipH);
     glUniform1f(prog.uRadius, radiusPx);
     glUniform1f(prog.uOpacity, std::clamp(opacity, 0.0f, 1.0f));
+    if (prog.uAnimAlpha >= 0) glUniform1f(prog.uAnimAlpha, std::clamp(animAlpha, 0.0f, 1.0f));
     glUniform1f(prog.uForceOpaque, forceOpaque ? 1.0f : 0.0f);
     if (prog.uTime >= 0) glUniform1f(prog.uTime, timeSec);
     if (prog.uEffectStrength >= 0) glUniform1f(prog.uEffectStrength, static_cast<float>(config.liquidGlassStrength));
@@ -553,6 +558,7 @@ void ShaderRenderer::drawSceneBuffer(
     float clipH,
     float radiusPx,
     float opacity,
+    float animAlpha,
     bool hasBackdrop,
     GLuint blurTex,
     GLuint sceneTex,
@@ -600,7 +606,7 @@ void ShaderRenderer::drawSceneBuffer(
 
     drawSurfaceQuad(
         prog, attribs.target, attribs.tex, filter, dstRect, uv,
-        clipX, clipY, clipW, clipH, radiusPx, opacity * sceneBuf->opacity,
+        clipX, clipY, clipW, clipH, radiusPx, opacity * sceneBuf->opacity, animAlpha,
         !attribs.has_alpha, hasBackdrop, blurTex, sceneTex, timeSec, config, viewW, viewH);
 }
 
@@ -627,7 +633,7 @@ void ShaderRenderer::drawTreeBuffers(
             c->self->drawSceneBuffer(
                 sb, c->sx, c->sy, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, c->out,
                 0.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 1.0f, false, 0, 0, 0.0f, kDefaultCfg, c->vw, c->vh);
+                0.0f, 1.0f, 1.0f, false, 0, 0, 0.0f, kDefaultCfg, c->vw, c->vh);
         },
         &ctx);
 }
@@ -763,7 +769,7 @@ bool ShaderRenderer::renderOutput(
                             const float localOffY = -static_cast<float>(r.y - out->fullBox.y) * scaleY;
                             WindowBufferVisitCtx cap{
                                 this, scaleX, scaleY, localOffX, localOffY, 1.0f, 0.0f, 0.0f, out,
-                                0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, 0, 0, timeSec, &config,
+                                0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, false, 0, 0, timeSec, &config,
                                 static_cast<float>(cwPx), static_cast<float>(chPx)};
                             wlr_scene_node_for_each_buffer(
                                 &v->surfaceTree->node,
@@ -774,7 +780,7 @@ bool ShaderRenderer::renderOutput(
                                     ctx->renderer->drawSceneBuffer(
                                         sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
                                         1.0f, 0.0f, 0.0f, ctx->out,
-                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
+                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, false,
                                         0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
                                 },
                                 &cap);
@@ -864,7 +870,6 @@ bool ShaderRenderer::renderOutput(
                     opacity = std::min(opacity, static_cast<float>(config.terminalOpacity));
                 }
                 if (v->fullscreen) opacity = 1.0f;
-                opacity *= animAlpha;
 
                 // Refresh blur pyramid if this window overlaps previously drawn windows (floating over tiled).
                 if (wantBackdrop && !v->fullscreen) {
@@ -884,7 +889,7 @@ bool ShaderRenderer::renderOutput(
                 WindowBufferVisitCtx visit{
                     this, scaleX, scaleY, xShiftPx, 0.0f, animScale, originX, originY,
                     out, clipX, clipY, clipW, clipH,
-                    radiusPx, opacity, wantBackdrop && !v->fullscreen,
+                    radiusPx, opacity, animAlpha, wantBackdrop && !v->fullscreen,
                     blurTex, sceneTex, timeSec, &config, viewW, viewH};
                 wlr_scene_node_for_each_buffer(
                     &v->surfaceTree->node,
@@ -896,7 +901,7 @@ bool ShaderRenderer::renderOutput(
                             sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
                             ctx->animScale, ctx->originX, ctx->originY, ctx->out,
                             ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
-                            ctx->radiusPx, ctx->opacity, ctx->hasBackdrop,
+                            ctx->radiusPx, ctx->opacity, ctx->animAlpha, ctx->hasBackdrop,
                             ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
                             ctx->viewW, ctx->viewH);
                     },
@@ -947,7 +952,7 @@ bool ShaderRenderer::renderOutput(
                 static constexpr float kUnitUv[4] = {0.0f, 0.0f, 1.0f, 1.0f};
                 drawSurfaceQuad(
                     m_surface2d, GL_TEXTURE_2D, snapIt->second.tex, GL_LINEAR, dstRect, kUnitUv,
-                    cx, cy, cw, ch, rad, c.baseOpacity * animAlpha, false, wantBackdrop,
+                    cx, cy, cw, ch, rad, c.baseOpacity, animAlpha, false, wantBackdrop,
                     blurTex, sceneTex, timeSec, config, viewW, viewH);
 
                 const float bw = std::max(0, config.borderWidth) * scaleAvg * animScale;
@@ -966,7 +971,7 @@ bool ShaderRenderer::renderOutput(
                 WindowBufferVisitCtx visit{
                     this, scaleX, scaleY, xShiftPx, 0.0f, 1.0f, 0.0f, 0.0f,
                     out, 0.0f, 0.0f, 0.0f, 0.0f,
-                    0.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
+                    0.0f, 1.0f, 1.0f, false, 0, 0, timeSec, &config, viewW, viewH};
                 wlr_scene_node_for_each_buffer(
                     &v->surfaceTree->node,
                     [](wlr_scene_buffer* sb, int, int, void* data) {
@@ -976,7 +981,7 @@ bool ShaderRenderer::renderOutput(
                         ctx->renderer->drawSceneBuffer(
                             sb, ctx->scaleX, ctx->scaleY, ctx->offsetX, ctx->offsetY,
                             1.0f, 0.0f, 0.0f, ctx->out,
-                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false,
+                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, false,
                             0, 0, ctx->timeSec, *ctx->config, ctx->viewW, ctx->viewH);
                     },
                     &visit);

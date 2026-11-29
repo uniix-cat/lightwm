@@ -3,6 +3,7 @@
 
 #include <linux/input-event-codes.h>
 #include <algorithm>
+#include <ctime>
 #include <string>
 
 namespace lightwm::comp {
@@ -547,6 +548,14 @@ void InputController::processCursorMotion(uint32_t timeMsec) {
     }
     wlr_seat_pointer_notify_enter(m_seat, surf, sx, sy);
     wlr_seat_pointer_notify_motion(m_seat, timeMsec, sx, sy);
+}
+
+void InputController::refreshPointerFocus() {
+    if (!m_cursor || !m_seat) return;
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const uint32_t msec = static_cast<uint32_t>(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+    processCursorMotion(msec);
 }
 
 } // namespace lightwm::comp

@@ -144,11 +144,19 @@ bool Server::init(const std::string& startupCmd) {
             }
             return ok;
         },
-        [this](wlr_output* wlOut) { m_shaderRenderer.releaseOutput(wlOut); });
+        [this](wlr_output* wlOut) {
+            m_shaderRenderer.releaseOutput(wlOut);
+            m_layers.setOutputFullscreen(wlOut, false);
+        });
     if (!okOut) return false;
 
     m_workspaces.init(m_windowLayer, &m_outputs, m_config, m_palette, [this]() { broadcastIpcState(); });
     m_workspaces.setSceneBordersEnabled(!customRendererReady);
+    m_workspaces.setOutputFullscreenCallback([this](wlr_output* wlOut, bool fullscreen) {
+        if (m_layers.setOutputFullscreen(wlOut, fullscreen)) {
+            m_input.refreshPointerFocus();
+        }
+    });
 
     const bool okLayer = m_layers.init(
         m_display, m_bgLayer, m_bottomLayer, m_topLayer, m_overlayLayer,

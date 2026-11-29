@@ -57,6 +57,7 @@ private:
         GLint uClipSize = -1;
         GLint uRadius = -1;
         GLint uOpacity = -1;
+        GLint uAnimAlpha = -1;
         GLint uForceOpaque = -1;
         GLint uTime = -1;
         GLint uEffectStrength = -1;
@@ -98,6 +99,7 @@ private:
         float clipH,
         float radiusPx,
         float opacity,
+        float animAlpha,
         bool hasBackdrop,
         GLuint blurTex,
         GLuint sceneTex,
@@ -119,6 +121,7 @@ private:
         float clipH,
         float radiusPx,
         float opacity,
+        float animAlpha,
         bool forceOpaque,
         bool hasBackdrop,
         GLuint blurTex,

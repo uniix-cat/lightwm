@@ -13,6 +13,7 @@ uniform sampler2D uSceneTex;
 uniform vec2 uClipSize;
 uniform float uRadius;
 uniform float uOpacity;
+uniform float uAnimAlpha;
 uniform float uForceOpaque;
 uniform float uTime;
 uniform float uEffectStrength;
@@ -63,5 +64,5 @@ void main() {
         ? applyWindowEffect(col, vScreenUv, vLocalPos, uClipSize, uRadius, dist)
         : (col * uOpacity);
 
-    gl_FragColor = shaded * mask;
+    gl_FragColor = shaded * (mask * uAnimAlpha);
 }

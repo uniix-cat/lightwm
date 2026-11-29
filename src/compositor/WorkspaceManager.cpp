@@ -299,8 +299,8 @@ void WorkspaceManager::addToplevel(
     });
 
     view->requestFullscreenListener.attach(&toplevel->events.request_fullscreen, [this, raw](void*) {
-        if (!raw->xdgToplevel->base->initialized) return;
         raw->fullscreen = raw->xdgToplevel->requested.fullscreen;
+        if (!raw->xdgToplevel->base->initialized) return;
         if (auto* out = m_outputs->findByWlr(raw->output)) relayoutOutput(out);
         if (m_onStateChanged) m_onStateChanged();
     });
@@ -430,7 +430,7 @@ void WorkspaceManager::addXWaylandSurface(
         if (!raw->xsurface) return;
         CompositorOutput* out = m_outputs->findByWlr(raw->output);
         if (!out) out = m_outputs->primaryOutput();
-        if (!raw->mapped || raw->floating) {
+        if (!raw->mapped || (raw->floating && !raw->fullscreen)) {
             raw->floatRect = Rect{ev->x, ev->y, std::max<int>(64, ev->width), std::max<int>(64, ev->height)};
             wlr_xwayland_surface_configure(raw->xsurface, ev->x, ev->y, ev->width, ev->height);
             if (raw->mapped && out) {
@@ -636,7 +636,20 @@ void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
         wlr_scene_node_raise_to_top(&m_focused->rootTree->node);
     }
     updateBorderColors();
+    if (m_onOutputFullscreen) {
+        m_onOutputFullscreen(out->wl, hasFullscreenOnOutput(out));
+    }
     if (m_outputs) m_outputs->scheduleFrame(out->wl);
+}
+
+bool WorkspaceManager::hasFullscreenOnOutput(const CompositorOutput* out) const {
+    if (!out) return false;
+    for (const auto& w : m_windows) {
+        if (w->mapped && w->fullscreen && w->output == out->wl && w->workspace == out->activeWorkspace) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void WorkspaceManager::relayoutAll() {

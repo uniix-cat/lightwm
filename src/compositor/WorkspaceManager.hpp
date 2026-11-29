@@ -109,6 +109,7 @@ struct WorkspaceTransition {
 class WorkspaceManager {
 public:
     using StateChangedFn = std::function<void()>;
+    using OutputFullscreenFn = std::function<void(wlr_output*, bool)>;
 
     WorkspaceManager() = default;
     ~WorkspaceManager();
@@ -120,6 +121,7 @@ public:
         const ThemePalette& palette,
         StateChangedFn onStateChanged);
 
+    void setOutputFullscreenCallback(OutputFullscreenFn cb) { m_onOutputFullscreen = std::move(cb); }
     void shutdown();
     void applyConfig(const ConfigData& config, const ThemePalette& palette);
     void setSceneBordersEnabled(bool enabled);
@@ -127,6 +129,7 @@ public:
     const std::vector<std::unique_ptr<ToplevelView>>& windows() const { return m_windows; }
     ToplevelView* focused() const { return m_focused; }
     Rect viewRect(const ToplevelView* view, const CompositorOutput* out) const { return activeRectFor(view, out); }
+    bool hasFullscreenOnOutput(const CompositorOutput* out) const;
 
     void addToplevel(wlr_xdg_toplevel* toplevel, wlr_seat* seat, double cursorX, double cursorY);
     void addXWaylandSurface(wlr_xwayland_surface* xsurface, wlr_seat* seat, double cursorX, double cursorY);
@@ -180,6 +183,7 @@ private:
     ConfigData m_config;
     ThemePalette m_palette;
     StateChangedFn m_onStateChanged;
+    OutputFullscreenFn m_onOutputFullscreen;
 
     uint64_t m_nextId = 1;
     bool m_sceneBordersEnabled = true;

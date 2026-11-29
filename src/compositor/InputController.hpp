@@ -41,6 +41,7 @@ public:
     void applyConfig(const ConfigData& config);
     void setExclusiveLayerSurface(wlr_surface* surface);
     void focusSurface(wlr_surface* surface);
+    void refreshPointerFocus();
 
     wlr_seat* seat() const { return m_seat; }
     wlr_cursor* cursor() const { return m_cursor; }

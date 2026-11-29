@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 namespace lightwm::comp {
@@ -56,6 +57,7 @@ public:
 
     void shutdown();
     void arrangeOutput(wlr_output* output);
+    bool setOutputFullscreen(wlr_output* output, bool fullscreen);
 
     wlr_surface* surfaceAt(
         double lx,
@@ -69,6 +71,7 @@ public:
 
 private:
     wlr_scene_tree* treeForLayer(zwlr_layer_shell_v1_layer layer) const;
+    void syncTopLayerVisibility(wlr_output* output);
     void onNewLayerSurface(wlr_layer_surface_v1* surface);
     void onNewPopup(LayerSurfaceItem* parent, wlr_xdg_popup* popup);
 
@@ -86,6 +89,7 @@ private:
 
     WlrListener m_newSurfaceListener;
     std::vector<std::unique_ptr<LayerSurfaceItem>> m_surfaces;
+    std::unordered_set<wlr_output*> m_fullscreenOutputs;
 };
 
 } // namespace lightwm::comp

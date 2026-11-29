@@ -11,6 +11,7 @@ LayerShellController::~LayerShellController() {
 void LayerShellController::shutdown() {
     m_newSurfaceListener.detach();
     m_surfaces.clear();
+    m_fullscreenOutputs.clear();
     m_shell = nullptr;
 }
 
@@ -91,6 +92,7 @@ void LayerShellController::onNewLayerSurface(wlr_layer_surface_v1* surface) {
             if (nextTree && raw->sceneLayer && raw->sceneLayer->tree->node.parent != nextTree) {
                 wlr_scene_node_reparent(&raw->sceneLayer->tree->node, nextTree);
             }
+            syncTopLayerVisibility(raw->wl->output);
         }
         if (raw->wl->initialized && (raw->wl->initial_commit || raw->wl->current.committed != 0)) {
             arrangeOutput(raw->wl->output);
@@ -146,9 +148,11 @@ void LayerShellController::onNewLayerSurface(wlr_layer_surface_v1* surface) {
         if (m_onExclusiveFocus) m_onExclusiveFocus(activeExclusiveSurface());
     });
 
+    wlr_output* surfaceOutput = surface->output;
     m_surfaces.push_back(std::move(item));
+    syncTopLayerVisibility(surfaceOutput);
     if (surface->initialized) {
-        arrangeOutput(surface->output);
+        arrangeOutput(surfaceOutput);
     }
 }
 
@@ -208,8 +212,36 @@ void LayerShellController::arrangeOutput(wlr_output* output) {
     if (m_onUsableArea) {
         m_onUsableArea(output, usableBox);
     }
+    syncTopLayerVisibility(output);
     if (m_onScheduleFrame) {
         m_onScheduleFrame(output);
+    }
+}
+
+bool LayerShellController::setOutputFullscreen(wlr_output* output, bool fullscreen) {
+    if (!output) return false;
+    const bool wasFullscreen = m_fullscreenOutputs.contains(output);
+    if (fullscreen) {
+        m_fullscreenOutputs.insert(output);
+    } else {
+        m_fullscreenOutputs.erase(output);
+    }
+    syncTopLayerVisibility(output);
+    const bool changed = (wasFullscreen != fullscreen);
+    if (changed && m_onScheduleFrame) {
+        m_onScheduleFrame(output);
+    }
+    return changed;
+}
+
+void LayerShellController::syncTopLayerVisibility(wlr_output* output) {
+    if (!output) return;
+    const bool hideTop = m_fullscreenOutputs.contains(output);
+    for (auto& s : m_surfaces) {
+        if (!s->wl || s->wl->output != output || !s->sceneLayer) continue;
+        const bool isTop = s->wl->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+                           s->sceneLayer->tree->node.parent == m_topLayer;
+        wlr_scene_node_set_enabled(&s->sceneLayer->tree->node, !(hideTop && isTop));
     }
 }
 
