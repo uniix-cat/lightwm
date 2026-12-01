@@ -53,6 +53,14 @@ struct ToplevelView {
     std::chrono::steady_clock::time_point openAnimStart{};
     mutable bool snapshotDirty = true;
 
+    // Tiled layout transition (move/resize when the BSP layout changes, e.g. a
+    // neighbour window opens or closes). Animates the rendered rect from
+    // geomAnimFrom to the new tiledRect instead of snapping to it.
+    bool geomAnimActive = false;
+    float geomAnimProgress = 1.0f; // eased [0..1]
+    std::chrono::steady_clock::time_point geomAnimStart{};
+    Rect geomAnimFrom{};
+
     WlrListener mapListener;
     WlrListener unmapListener;
     WlrListener commitListener;
@@ -129,6 +137,7 @@ public:
     const std::vector<std::unique_ptr<ToplevelView>>& windows() const { return m_windows; }
     ToplevelView* focused() const { return m_focused; }
     Rect viewRect(const ToplevelView* view, const CompositorOutput* out) const { return activeRectFor(view, out); }
+    bool isGeometryAnimating(const ToplevelView* view) const { return view && view->geomAnimActive; }
     bool hasFullscreenOnOutput(const CompositorOutput* out) const;
 
     void addToplevel(wlr_xdg_toplevel* toplevel, wlr_seat* seat, double cursorX, double cursorY);
@@ -171,6 +180,7 @@ public:
 
 private:
     Rect activeRectFor(const ToplevelView* view, const CompositorOutput* out) const;
+    Rect targetRectFor(const ToplevelView* view, const CompositorOutput* out) const;
     void applyGeometryAndBorders(ToplevelView* view, const Rect& rect);
     void updateBorderColors();
     void removeView(ToplevelView* raw, wlr_seat* seat);

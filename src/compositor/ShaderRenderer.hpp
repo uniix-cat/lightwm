@@ -106,7 +106,9 @@ private:
         float timeSec,
         const ConfigData& config,
         float viewW,
-        float viewH);
+        float viewH,
+        float geomScaleX = 1.0f,
+        float geomScaleY = 1.0f);
 
     void drawSurfaceQuad(
         const GlProgram& prog,

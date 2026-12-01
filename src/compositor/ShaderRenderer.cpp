@@ -205,6 +205,8 @@ struct WindowBufferVisitCtx {
     const ConfigData* config = nullptr;
     float viewW = 1.0f;
     float viewH = 1.0f;
+    float geomScaleX = 1.0f;
+    float geomScaleY = 1.0f;
 };
 
 struct DrawnRect {
@@ -565,7 +567,9 @@ void ShaderRenderer::drawSceneBuffer(
     float timeSec,
     const ConfigData& config,
     float viewW,
-    float viewH) {
+    float viewH,
+    float geomScaleX,
+    float geomScaleY) {
     if (!sceneBuf || !out) return;
     wlr_scene_surface* sceneSurf = wlr_scene_surface_try_from_buffer(sceneBuf);
     if (!sceneSurf || !sceneSurf->surface) return;
@@ -597,6 +601,15 @@ void ShaderRenderer::drawSceneBuffer(
         dstY = originY + (dstY - originY) * animScale;
         dstW *= animScale;
         dstH *= animScale;
+    }
+    // Layout-transition scaling: map the window's content (which is already at
+    // its configured size) onto the interpolated on-screen rect. Anchored at
+    // the clip rect's top-left so the content always fills it exactly.
+    if (geomScaleX != 1.0f || geomScaleY != 1.0f) {
+        dstX = clipX + (dstX - clipX) * geomScaleX;
+        dstY = clipY + (dstY - clipY) * geomScaleY;
+        dstW *= geomScaleX;
+        dstH *= geomScaleY;
     }
 
     const float dstRect[4] = {dstX, dstY, dstW, dstH};
@@ -841,8 +854,17 @@ bool ShaderRenderer::renderOutput(
                 if (!v->surfaceTree) continue;
                 const Rect r = workspaces.viewRect(v, out);
                 const wlr_box geo = v->contentGeometry(r);
-                const int cw = (geo.width > 0) ? geo.width : r.width;
-                const int ch = (geo.height > 0) ? geo.height : r.height;
+                const int contentW = (geo.width > 0) ? geo.width : r.width;
+                const int contentH = (geo.height > 0) ? geo.height : r.height;
+                // During a layout transition the clip rect is the interpolated
+                // rect and the live buffers are stretched to fill it.
+                const bool geomAnim = workspaces.isGeometryAnimating(v);
+                const int cw = geomAnim ? r.width : contentW;
+                const int ch = geomAnim ? r.height : contentH;
+                const float geomScaleX =
+                    (geomAnim && contentW > 0) ? static_cast<float>(cw) / static_cast<float>(contentW) : 1.0f;
+                const float geomScaleY =
+                    (geomAnim && contentH > 0) ? static_cast<float>(ch) / static_cast<float>(contentH) : 1.0f;
                 const float xShiftPx = workspaces.workspaceShiftLogicalX(out, v->workspace) * scaleX;
                 const float baseClipX = static_cast<float>(r.x - out->fullBox.x) * scaleX + xShiftPx;
                 const float baseClipY = static_cast<float>(r.y - out->fullBox.y) * scaleY;
@@ -890,7 +912,7 @@ bool ShaderRenderer::renderOutput(
                     this, scaleX, scaleY, xShiftPx, 0.0f, animScale, originX, originY,
                     out, clipX, clipY, clipW, clipH,
                     radiusPx, opacity, animAlpha, wantBackdrop && !v->fullscreen,
-                    blurTex, sceneTex, timeSec, &config, viewW, viewH};
+                    blurTex, sceneTex, timeSec, &config, viewW, viewH, geomScaleX, geomScaleY};
                 wlr_scene_node_for_each_buffer(
                     &v->surfaceTree->node,
                     [](wlr_scene_buffer* sb, int, int, void* data) {
@@ -903,7 +925,7 @@ bool ShaderRenderer::renderOutput(
                             ctx->clipX, ctx->clipY, ctx->clipW, ctx->clipH,
                             ctx->radiusPx, ctx->opacity, ctx->animAlpha, ctx->hasBackdrop,
                             ctx->blurTex, ctx->sceneTex, ctx->timeSec, *ctx->config,
-                            ctx->viewW, ctx->viewH);
+                            ctx->viewW, ctx->viewH, ctx->geomScaleX, ctx->geomScaleY);
                     },
                     &visit);
 

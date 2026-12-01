@@ -137,6 +137,7 @@ void WorkspaceManager::removeView(ToplevelView* raw, wlr_seat* seat) {
         queueClosingAnimation(raw);
     }
     raw->mapped = false;
+    raw->geomAnimActive = false;
     const bool keptByClosingAnim = std::any_of(
         m_closingAnims.begin(), m_closingAnims.end(),
         [id = raw->id](const ClosingWindowAnim& c) { return c.viewId == id; });
@@ -234,8 +235,10 @@ void WorkspaceManager::addToplevel(
                 };
                 raw->floatInitialized = true;
             }
-            relayoutOutput(out);
+            // Mark the window as opening before relayout so the layout pass
+            // skips its geometry transition (the open animation handles it).
             startOpenAnimation(raw);
+            relayoutOutput(out);
             if (raw->workspace == out->activeWorkspace) {
                 focusToplevel(raw, seat);
             }
@@ -248,6 +251,7 @@ void WorkspaceManager::addToplevel(
             queueClosingAnimation(raw);
         }
         raw->mapped = false;
+        raw->geomAnimActive = false;
         if (m_opView == raw) endInteractiveOp();
         if (m_focused == raw) m_focused = nullptr;
         CompositorOutput* out = m_outputs->findByWlr(raw->output);
@@ -388,8 +392,8 @@ void WorkspaceManager::addXWaylandSurface(
                     };
                     raw->floatInitialized = true;
                 }
-                relayoutOutput(out);
                 startOpenAnimation(raw);
+                relayoutOutput(out);
                 if (raw->workspace == out->activeWorkspace) {
                     focusToplevel(raw, seat);
                 }
@@ -402,6 +406,7 @@ void WorkspaceManager::addXWaylandSurface(
                 queueClosingAnimation(raw);
             }
             raw->mapped = false;
+            raw->geomAnimActive = false;
             if (m_opView == raw) endInteractiveOp();
             if (m_focused == raw) m_focused = nullptr;
             if (CompositorOutput* out = m_outputs->findByWlr(raw->output)) {
@@ -437,7 +442,7 @@ void WorkspaceManager::addXWaylandSurface(
                 applyGeometryAndBorders(raw, activeRectFor(raw, out));
             }
         } else if (out) {
-            const Rect r = activeRectFor(raw, out);
+            const Rect r = targetRectFor(raw, out);
             wlr_xwayland_surface_configure(
                 raw->xsurface,
                 static_cast<int16_t>(r.x), static_cast<int16_t>(r.y),
@@ -500,6 +505,30 @@ void WorkspaceManager::addXWaylandSurface(
 }
 
 Rect WorkspaceManager::activeRectFor(const ToplevelView* view, const CompositorOutput* out) const {
+    if (view->fullscreen) {
+        return boxToRect(out->fullBox);
+    }
+    if (view->floating) {
+        return view->floatRect;
+    }
+    if (view->geomAnimActive) {
+        const float t = std::clamp(view->geomAnimProgress, 0.0f, 1.0f);
+        auto lerp = [t](int from, int to) {
+            return static_cast<int>(std::lround(from + (to - from) * t));
+        };
+        const Rect& from = view->geomAnimFrom;
+        const Rect& to = view->tiledRect;
+        return Rect{
+            lerp(from.x, to.x),
+            lerp(from.y, to.y),
+            std::max(1, lerp(from.width, to.width)),
+            std::max(1, lerp(from.height, to.height)),
+        };
+    }
+    return view->tiledRect;
+}
+
+Rect WorkspaceManager::targetRectFor(const ToplevelView* view, const CompositorOutput* out) const {
     if (view->fullscreen) {
         return boxToRect(out->fullBox);
     }
@@ -590,10 +619,28 @@ void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
             tiledIds, usable, m_config.gapsInner, m_config.gapsOuter, m_config.dwindleSplitRatio);
         for (const auto& item : layout) {
             for (auto& w : m_windows) {
-                if (w->id == item.id) {
+                if (w->id != item.id) continue;
+                const bool changed = w->tiledRect.x != item.rect.x ||
+                                     w->tiledRect.y != item.rect.y ||
+                                     w->tiledRect.width != item.rect.width ||
+                                     w->tiledRect.height != item.rect.height;
+                if (changed) {
+                    const bool canAnimate = m_config.windowAnimationsEnabled && w->mapped &&
+                                            !w->openAnimActive && !w->fullscreen && !w->floating &&
+                                            !(m_opView == w.get() && m_interactiveOp != InteractiveOp::None);
+                    if (canAnimate) {
+                        // Start the layout transition from whatever rect is
+                        // currently on screen (handles re-targeting mid-flight).
+                        w->geomAnimFrom = activeRectFor(w.get(), out);
+                        w->geomAnimActive = true;
+                        w->geomAnimProgress = 0.0f;
+                        w->geomAnimStart = std::chrono::steady_clock::now();
+                    } else {
+                        w->geomAnimActive = false;
+                    }
                     w->tiledRect = item.rect;
-                    break;
                 }
+                break;
             }
         }
 
@@ -604,7 +651,9 @@ void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
                 if (pass == 1 && (!w->floating || w->fullscreen)) continue;
                 if (pass == 2 && !w->fullscreen) continue;
 
-                const Rect r = activeRectFor(w.get(), out);
+                // Client configures always use the final layout target; the
+                // geometry animation only affects what is drawn on screen.
+                const Rect target = targetRectFor(w.get(), out);
                 if (w->xdgToplevel && w->xdgToplevel->base->initialized) {
                     wlr_xdg_toplevel_set_fullscreen(w->xdgToplevel, w->fullscreen);
                     wlr_xdg_toplevel_set_tiled(
@@ -612,16 +661,18 @@ void WorkspaceManager::relayoutOutput(CompositorOutput* out) {
                         (w->floating || w->fullscreen)
                             ? 0
                             : (WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT));
-                    wlr_xdg_toplevel_set_size(w->xdgToplevel, std::max(64, r.width), std::max(64, r.height));
+                    wlr_xdg_toplevel_set_size(
+                        w->xdgToplevel,
+                        std::max(64, target.width), std::max(64, target.height));
                 } else if (w->xsurface) {
                     wlr_xwayland_surface_set_fullscreen(w->xsurface, w->fullscreen);
                     wlr_xwayland_surface_configure(
                         w->xsurface,
-                        static_cast<int16_t>(r.x), static_cast<int16_t>(r.y),
-                        static_cast<uint16_t>(std::max(64, r.width)),
-                        static_cast<uint16_t>(std::max(64, r.height)));
+                        static_cast<int16_t>(target.x), static_cast<int16_t>(target.y),
+                        static_cast<uint16_t>(std::max(64, target.width)),
+                        static_cast<uint16_t>(std::max(64, target.height)));
                 }
-                applyGeometryAndBorders(w.get(), r);
+                applyGeometryAndBorders(w.get(), activeRectFor(w.get(), out));
                 if (pass >= 1 && w->rootTree) {
                     wlr_scene_node_raise_to_top(&w->rootTree->node);
                 }
@@ -1023,6 +1074,23 @@ void WorkspaceManager::stepAnimations(CompositorOutput* out) {
         }
     }
 
+    // Animate tiled layout changes (window opened/closed next to this one).
+    for (auto& w : m_windows) {
+        if (w->output != out->wl || !w->geomAnimActive) continue;
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(now - w->geomAnimStart).count();
+        const double rawU = elapsedMs / static_cast<double>(dur);
+        if (rawU >= 1.0) {
+            w->geomAnimActive = false;
+            w->geomAnimProgress = 1.0f;
+        } else {
+            w->geomAnimProgress = static_cast<float>(evaluateAnimCurve(m_config.windowAnimCurve, rawU));
+        }
+        // Keep the scene node in sync with the interpolated rect so hit
+        // testing and the renderer agree on the window's position.
+        applyGeometryAndBorders(w.get(), activeRectFor(w.get(), out));
+    }
+
     for (auto it = m_closingAnims.begin(); it != m_closingAnims.end();) {
         if (it->output != out->wl) {
             ++it;
@@ -1048,7 +1116,7 @@ bool WorkspaceManager::hasActiveTransition(const CompositorOutput* out) const {
         return true;
     }
     for (const auto& w : m_windows) {
-        if (w->output == out->wl && w->mapped && w->openAnimActive) {
+        if (w->output == out->wl && w->mapped && (w->openAnimActive || w->geomAnimActive)) {
             return true;
         }
     }
@@ -1104,6 +1172,7 @@ void WorkspaceManager::moveFocusedToWorkspace(int ws, wlr_seat* seat, bool suppr
 
 void WorkspaceManager::toggleFloatFocused(wlr_seat* seat) {
     if (!m_focused) return;
+    m_focused->geomAnimActive = false;
     m_focused->floating = !m_focused->floating;
     if (m_focused->floating && !m_focused->floatInitialized) {
         m_focused->floatRect = m_focused->tiledRect;
@@ -1117,6 +1186,7 @@ void WorkspaceManager::toggleFloatFocused(wlr_seat* seat) {
 
 void WorkspaceManager::toggleFullscreenFocused() {
     if (!m_focused) return;
+    m_focused->geomAnimActive = false;
     m_focused->fullscreen = !m_focused->fullscreen;
     if (CompositorOutput* out = m_outputs->findByWlr(m_focused->output)) {
         relayoutOutput(out);
@@ -1222,6 +1292,7 @@ void WorkspaceManager::cycleFocus(wlr_seat* seat, bool reverse) {
 
 void WorkspaceManager::beginInteractiveMove(ToplevelView* view, double cursorX, double cursorY) {
     if (!view || !view->mapped || view->fullscreen) return;
+    view->geomAnimActive = false;
     if (!view->floating) {
         view->floating = true;
         view->floatRect = view->tiledRect;
@@ -1237,6 +1308,7 @@ void WorkspaceManager::beginInteractiveMove(ToplevelView* view, double cursorX, 
 
 void WorkspaceManager::beginInteractiveResize(ToplevelView* view, uint32_t edges, double cursorX, double cursorY) {
     if (!view || !view->mapped || view->fullscreen) return;
+    view->geomAnimActive = false;
     if (!view->floating) {
         view->floating = true;
         view->floatRect = view->tiledRect;
