@@ -41,6 +41,7 @@ struct ConfigData {
     double inactiveWindowOpacity = 0.90; // 0.20..1.00
     double terminalOpacity = 0.88;       // 0.20..1.00
     bool windowBlurEnabled = true;       // Compositor Dual-Kawase blur behind windows
+    bool preferIntegerScaling = true;    // Render clients at ceil(scale) and downscale (crisper fractional text)
     int windowBlurPasses = 3;            // 1..5 Kawase pyramid passes
     QString customShaderName = QStringLiteral("liquid_glass"); // "none", "liquid_glass", "frosted", or ~/.config/lightwm/shaders/<name>.frag
     double liquidGlassStrength = 0.65;   // 0.0..1.5 effect intensity uniform

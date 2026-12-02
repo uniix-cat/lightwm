@@ -58,6 +58,7 @@ public:
     void applyDesiredScales(const QMap<QString, double>& desiredScales);
 
     void setUsableBox(wlr_output* output, const wlr_box& usable);
+    void setPreferIntegerScaling(bool enabled) { m_preferIntegerScaling = enabled; }
     void scheduleFrame(wlr_output* output = nullptr);
     wlr_box fullBox(wlr_output* output) const;
 
@@ -92,6 +93,7 @@ private:
 
     ThemePalette m_palette;
     QMap<QString, double> m_desiredScales;
+    bool m_preferIntegerScaling = true;
     RelayoutFn m_onRelayout;
     OutputsChangedFn m_onOutputsChanged;
     CustomRenderFn m_onCustomRender;

@@ -53,6 +53,7 @@ class SettingsBackend : public QObject {
     Q_PROPERTY(double inactiveWindowOpacity READ inactiveWindowOpacity WRITE setInactiveWindowOpacity NOTIFY changed)
     Q_PROPERTY(double terminalOpacity READ terminalOpacity WRITE setTerminalOpacity NOTIFY changed)
     Q_PROPERTY(bool windowBlurEnabled READ windowBlurEnabled WRITE setWindowBlurEnabled NOTIFY changed)
+    Q_PROPERTY(bool preferIntegerScaling READ preferIntegerScaling WRITE setPreferIntegerScaling NOTIFY changed)
     Q_PROPERTY(int windowBlurPasses READ windowBlurPasses WRITE setWindowBlurPasses NOTIFY changed)
     Q_PROPERTY(QString customShaderName READ customShaderName WRITE setCustomShaderName NOTIFY changed)
     Q_PROPERTY(double liquidGlassStrength READ liquidGlassStrength WRITE setLiquidGlassStrength NOTIFY changed)
@@ -198,6 +199,9 @@ public:
 
     bool windowBlurEnabled() const { return m_cfg.windowBlurEnabled; }
     void setWindowBlurEnabled(bool v) { m_cfg.windowBlurEnabled = v; applyAndSave(); }
+
+    bool preferIntegerScaling() const { return m_cfg.preferIntegerScaling; }
+    void setPreferIntegerScaling(bool v) { m_cfg.preferIntegerScaling = v; applyAndSave(); }
 
     int windowBlurPasses() const { return m_cfg.windowBlurPasses; }
     void setWindowBlurPasses(int v) { m_cfg.windowBlurPasses = qBound(1, v, 5); applyAndSave(); }

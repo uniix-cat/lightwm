@@ -149,6 +149,7 @@ bool Server::init(const std::string& startupCmd) {
             m_layers.setOutputFullscreen(wlOut, false);
         });
     if (!okOut) return false;
+    m_outputs.setPreferIntegerScaling(m_config.preferIntegerScaling);
 
     m_workspaces.init(m_windowLayer, &m_outputs, m_config, m_palette, [this]() { broadcastIpcState(); });
     m_workspaces.setSceneBordersEnabled(!customRendererReady);
@@ -323,6 +324,7 @@ void Server::reloadConfig() {
         m_shaderRenderer.reloadShaders(m_config.customShaderName);
     }
     m_outputs.setPalette(m_palette);
+    m_outputs.setPreferIntegerScaling(m_config.preferIntegerScaling);
     m_outputs.applyDesiredScales(m_config.outputScales);
     m_workspaces.applyConfig(m_config, m_palette);
     m_input.applyConfig(m_config);

@@ -1319,6 +1319,13 @@ ApplicationWindow {
                                     }
                                 }
                             }
+
+                            CheckBox {
+                                Layout.topMargin: 4
+                                text: "Prefer integer scaling (crisper text at fractional scales)"
+                                checked: Settings.preferIntegerScaling
+                                onToggled: Settings.preferIntegerScaling = checked
+                            }
                         }
                     }
                 }

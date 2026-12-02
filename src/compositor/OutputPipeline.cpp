@@ -227,11 +227,13 @@ void OutputPipeline::onOutputFrame(CompositorOutput* entry) {
             wlr_box fullBox;
             timespec when;
             int prefScale;
+            bool preferIntegerScaling;
         } ctx{
             entry->wl,
             entry->fullBox,
             now,
             std::max(1, static_cast<int>(std::ceil(entry->wl->scale > 0.0 ? entry->wl->scale : 1.0))),
+            m_preferIntegerScaling,
         };
         wlr_scene_node_for_each_buffer(
             &m_scene->tree.node,
@@ -248,7 +250,15 @@ void OutputPipeline::onOutputFrame(CompositorOutput* entry) {
                     ly + h > c->fullBox.y;
                 if (!overlaps) return;
                 wlr_surface_send_enter(ss->surface, c->out);
-                wlr_fractional_scale_v1_notify_scale(ss->surface, c->out->scale > 0.0f ? c->out->scale : 1.0);
+                const float outScale = c->out->scale > 0.0f ? c->out->scale : 1.0f;
+                // In integer-scaling mode tell fractional-scale clients to render
+                // at the next integer scale (e.g. 2.0 instead of 1.25); the
+                // compositor then downsamples, which keeps glyph hinting on the
+                // pixel grid and avoids the soft text produced by native 1.25x
+                // rasterisation.
+                const double fracScale =
+                    c->preferIntegerScaling ? static_cast<double>(c->prefScale) : static_cast<double>(outScale);
+                wlr_fractional_scale_v1_notify_scale(ss->surface, fracScale);
                 wlr_surface_set_preferred_buffer_scale(ss->surface, c->prefScale);
                 wlr_surface_send_frame_done(ss->surface, &c->when);
             },

@@ -89,6 +89,8 @@ ConfigData ConfigStore::load() {
     cfg.inactiveWindowOpacity = qBound(0.20, root.value(QStringLiteral("inactiveWindowOpacity")).toDouble(cfg.inactiveWindowOpacity), 1.0);
     cfg.terminalOpacity = qBound(0.20, root.value(QStringLiteral("terminalOpacity")).toDouble(cfg.terminalOpacity), 1.0);
     cfg.windowBlurEnabled = root.value(QStringLiteral("windowBlurEnabled")).toBool(cfg.windowBlurEnabled);
+    cfg.preferIntegerScaling =
+        root.value(QStringLiteral("preferIntegerScaling")).toBool(cfg.preferIntegerScaling);
     cfg.windowBlurPasses = qBound(1, root.value(QStringLiteral("windowBlurPasses")).toInt(cfg.windowBlurPasses), 5);
     cfg.customShaderName = root.value(QStringLiteral("customShaderName")).toString(cfg.customShaderName).trimmed();
     cfg.liquidGlassStrength = qBound(0.0, root.value(QStringLiteral("liquidGlassStrength")).toDouble(cfg.liquidGlassStrength), 1.5);
@@ -202,6 +204,7 @@ bool ConfigStore::save(const ConfigData& cfg) {
     root.insert(QStringLiteral("inactiveWindowOpacity"), cfg.inactiveWindowOpacity);
     root.insert(QStringLiteral("terminalOpacity"), cfg.terminalOpacity);
     root.insert(QStringLiteral("windowBlurEnabled"), cfg.windowBlurEnabled);
+    root.insert(QStringLiteral("preferIntegerScaling"), cfg.preferIntegerScaling);
     root.insert(QStringLiteral("windowBlurPasses"), cfg.windowBlurPasses);
     root.insert(QStringLiteral("customShaderName"), cfg.customShaderName);
     root.insert(QStringLiteral("liquidGlassStrength"), cfg.liquidGlassStrength);
